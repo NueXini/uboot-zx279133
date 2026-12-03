@@ -1,9 +1,9 @@
 # SK-D840N P0-A 原厂取证清单
 
 **状态：第一轮已完成（2025，原始日志 `../docs/TTL_UBoot_Command.txt`）。**
-第二轮已执行第 1 项（原始日志 `../docs/TTL_UBoot_Command2.txt`），槽头布局已实测确认；
-Linux 侧三项（PSCI、32 MiB 保留区用途、复位手段）仍未知。
-结论已合并进 [README](../README.sk-d840n.md)；本文件保留方法、已确认结果和剩余清单。
+第二轮已完成：槽头布局（`../docs/TTL_UBoot_Command2.txt`）与 Linux 侧三项
+（`../docs/Telnet_Info.txt`，原厂 telnet 会话）。结论已合并进
+[README](../README.sk-d840n.md)；本文件保留方法、已确认结果和剩余清单。
 
 ## 第一轮已确认（不再是假设）
 
@@ -61,18 +61,83 @@ mtd read kernel1 0x8f000000 0 0x800 ; md.b 0x8f000000 0x120 ; crc32 0x8f000000 0
 - `boot` 分区首 0x20 字节：`00 02 00 14`、然后 12 个零字节，0x10 处为 `"133s"`，
   0x14 处为 `00 a0 00 00`；格式未解析。
 
-### 仍然未知的三项
+### 已确认：Linux 侧三项（原厂 telnet，`../docs/Telnet_Info.txt`）
 
-1. **是否使用 PSCI**。进入原厂 Linux 后取 `grep -c processor /proc/cpuinfo`
-   与 `dmesg | grep -i psci`。若是 PSCI 客户端，本 U-Boot 必须启用
-   `ARMV8_PSCI` 并实现 ZX279133 的 `psci_system_reset()`；若是单核启动且无
-   PSCI，则 Linux 侧不需要它，但双核 SMP 将不可得。
-2. **`[0x91000000,0x93000000)` 32 MiB 的用途**。线索：ZWRT 的 SE-DDR 固定区也在
-   `0x91000000`。可尝试原厂 Linux 下 `cat /proc/iomem` 与 `dmesg | grep -i se`。
-3. **复位/看门狗寄存器**。原厂 `reset` 可用，但它在我们这一层无法复用；
-   已知寄存器在 `ZWRT/target/linux/zte/patches-7.3/140-watchdog-zx279133.patch`
-   （base `0x14f09000`，reset 路由 syscon `0x10e10208`），仍需用
-   `dmesg | grep -i wdt` 确认原厂 Linux 是否已接管该控制器。
+#### 1. 原厂 Linux 是 PSCI 客户端（双核靠 PSCI 起来）
+
+```
+grep -c processor /proc/cpuinfo          -> 2
+dmesg | grep -i psci:
+  psci: PSCIv1.0 detected in firmware.
+  psci: Using standard PSCI v0.2 function IDs
+  psci: Trusted OS migration not required
+  psci: SMC Calling Convention v1.0
+smp: Bringing up secondary CPUs ...
+CPU1: Booted secondary processor 0x0000000001 [0x410fd034]
+```
+
+结论：**原厂 U-Boot 在 EL3 提供 PSCI，Linux 通过 SMC 把 CPU1 拉起来**（`0x410fd034`
+= Cortex-A53 r0p4）。`Trusted OS migration not required` 与「没有 BL31」相互印证。
+对本树的要求：要么启用 `ARMV8_PSCI` 并提供可用的 `psci_cpu_on`/`SYSTEM_RESET`，
+要么给 Linux 一份只保留 `cpu@0` 的设备树。前者是目标形态，后者是首测时的降级手段；
+`smp` 双核在硬件上确实可用，不是单核机器。
+
+#### 2. `[0x91000000,0x92ffffff)` 32 MiB 在 Linux 侧同样保留
+
+- `/proc/iomem`：`91000000-92ffffff : reserved`，**没有驱动名**，也不是任何
+  `request_mem_region` 的拥有者。
+- 同一份 `dmesg` 里另有一块 PON/IDM 统计区：`idm_ddr_phy_start 0x80b23000,
+  idm_ddr_size 0xee5000`（15.6 MB）、`zx_resv_mem: ... size 0x3245000`（52.7 MB，
+  含 `pon_rsvmem`），与 32 MiB 无关。
+- `Memory: 405172K/524288K available (... 119116K reserved)`。
+
+结论：用途仍未命名（推测是 SE-DDR/安全引擎固定区），但已确认 **原厂 U-Boot 与
+原厂 Linux 都不使用它**。本树 DTS 的 `vendor-secure@91000000 { no-map }` 保持，
+重定位/加载也不得进入该区间。
+
+#### 3. 看门狗已被原厂 Linux 接管，计数时钟 2048 Hz
+
+```
+zx_wdt 14f09000.wdt: zxwdt[0]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0a000.wdt: zxwdt[1]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0b000.wdt: zxwdt[2]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0c000.wdt: zxwdt[3]: heartbeat 8 sec, clock 2048
+(490):Starting Watchdog Timer...   wdt debug: nr_cpu_ids= 2
+14f09000-14f09fff : wdt@14f09000
+14f0a000-14f0afff : wdt@14f0a000
+14f0b000-14f0bfff : wdt@14f0b000
+14f0c000-14f0cfff : wdt@14f0c000
+```
+
+结论：厂商确实把 WDT 当复位手段（4 个实例都 start 了 8 s heartbeat），且**计数
+时钟是 2048 Hz**（`32768 / 16`），不是 ZWRT 补丁里写的 `32768 / 32 = 1024`。
+`drivers/sysreset/sysreset_ZX279133.c` 因此按 16 分频取 reload 值（1023→2047），
+并把等待拉长到 5 s，以覆盖分频实际为 32 的保守情况。
+
+### 顺带取得的硬件事实
+
+| 项 | 实测 |
+| --- | --- |
+| 串口 | `serial@10d0d000`，`0x1000`，PL011 rev1，irq 16 |
+| SFC / NAND | `zx-spifc 10d0f000.spifc: spifc rate is set to 125000000`（本树 DTS 限 50 MHz、单线） |
+| 另一个 SPI | `zx_spi 14f06000.ssp`，`spi0.0` mode 0、8 bpw，请求 500 kHz，实际 `set rate to 961539` |
+| GPIO | `gpio@10d10000/40/80/c0/100`，5 个 bank，每个 `0x40` |
+| 外设复位 | `zx2967-reset 10e10060.toprst: cnt 32`、`10e10070.localrst: cnt 64`（**只复位外设，不是 SoC 复位**） |
+| 中断控制器 | `GICv3: Distributor has no Range Selector support` |
+| 温度/PVT | `pvt@10e70000`，`temp 0x166` |
+| 分区 | `dynamic partitions parse`：`0x4c00000-0x5400000 : "usercfg"`（8 MiB） |
+| 启动选择 | `[bspdriver] kernel offset: 0x200000, active partion: 0` |
+| USB | 4 个 `usb3` 实例（SerialNumber 属设备标识，不记录） |
+| PCIe | `15200000.pcie`、`15202000.pcie`（`link up val` 在 0/1 间抖动，本树未移植） |
+
+### 已实现、待硬件验证
+
+复位路径（P0-C 第 5 项）：寄存器已全部确定，无需再取证。WDT0 在 `0x14f09000`
+（`CONFIG 0x04`、`LOAD 0x08`、`STATUS 0x10`、`FEED 0x18`、`LOCK 0x1c`，每次写入
+都带 `0x12340000` key），时钟 gate 在 LSP1 时钟控制器 `0x14f00000 + 0x34` 的
+bit 0/1，复位路由在 TOPCRM `0x10e10208` 的 bit 4（来源
+`ZWRT/target/linux/zte/patches-7.3/140-watchdog-ZX279133.patch`）。
+`drivers/sysreset/sysreset_ZX279133.c` 已据此实现，**还没在硬件上跑过**。
 
 ## 附：原始方法（保留）
 

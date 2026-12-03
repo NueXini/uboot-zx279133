@@ -23,11 +23,18 @@ boot 分区。
 - ZTE PL011 变体串口，32 位 MMIO，继承 115200 波特率，不改写原厂时钟/分频。
 - 16 位 GPIO bank 驱动；reset 按钮和 power LED 节点。不配置 pinmux，也不自动点灯。
 - 轮询 SPI-MEM 控制器、SFC 时钟 gate/divider、SPI-NAND/MTD，单线、最高 50 MHz。
+  原厂 Linux 里同一控制器报 `zx-spifc 10d0f000.spifc: spifc rate is set to
+  125000000`，说明硬件上限明显高于本树现值，放宽需先验证 FIFO 时序。
 - SK-D840N 十四个厂商固定分区，均设为只读；环境变量仅在 RAM 中。
 - `zxboot`：跳坏块读取 `kernel1`，使用 NAND core 的 on-die ECC，验证厂商头
   magic、头 CRC32、长度和 FIT CRC32，只接受载荷内嵌的 FIT，再调用
   `bootm ...#conf@133`。
 - 补齐 UNIM UM19A1HISW（`b0:24`）和 FMSH FM25S02A（`a1:e5`）识别及 ECC/OOB。
+- 系统复位走 WDT0：`drivers/sysreset/sysreset_ZX279133.c` 打开 LSP1 的两个 WDT0
+  时钟 gate 与 TOPCRM 里的复位路由，在 `reset` 时给 WDT0 装 1 s 超时并等待过期；
+  平时不启计数器。寄存器与 key 前缀取自 ZWRT 的 140 watchdog 补丁；计数时钟按
+  原厂 Linux 的 `zxwdt[0]: heartbeat 8 sec, clock 2048` 取 16 分频（若分频实为
+  补丁里的 32，则实际超时约 2 s，仍在 5 s 等待窗口内）。
 - 串口 `loadb` / `loady`、FIT/Linux 启动命令及 `bootmenu`。
 
 尚未接入以太网、TFTP、HTTP 恢复、PON、USB、持久环境或刷写/升级流程。
@@ -64,7 +71,7 @@ RAM FIT 不带 ZTE flash 槽头，不是 ZWRT sysupgrade 包，也不生成原�
 | 实际 DDR | `[0x80000000, 0xa0000000)`，512 MiB，DDR3 8 bit 1600 Mbps | 启动日志 + `bdinfo` DRAM bank |
 | 原厂 U-Boot 重定位 / FDT / 栈 | `[0x9f6ee080, 0x9fff0000)` | `relocaddr=0x9ff3c000`、LMB `reserved.reg[1]` |
 | 原厂 TLB | `0x9fff0000` 起 | `bdinfo` TLB addr |
-| 原厂保留区 | `[0x91000000, 0x93000000)`，32 MiB，用途未查明 | LMB `reserved.reg[0]` |
+| 原厂保留区 | `[0x91000000, 0x93000000)`，32 MiB，用途未查明 | LMB `reserved.reg[0]`；原厂 Linux `/proc/iomem` 同区间也仅报 `reserved`，无驱动 |
 | 原厂 multi-dtb FIT | `0x82b00000` | `multi_dtb_fit` |
 | 原厂栈顶 | `0x9f6efd30` | `sp start` |
 
@@ -119,14 +126,19 @@ EL3 的 PSCI 提供者。
 
 后果：
 
-- `SYSRESET_PSCI` 在当前配置中不可用——从 EL3 发 SMC 会落回我们自己的 EL3
-  向量表。已从板级配置中去掉；在实现 ZX279133 复位驱动前，`reset` 命令不可用，
-  验证时请断电重启。
-- 双 A53 的 SMP 需要 PSCI。原厂 Linux 是否真的使用 PSCI 尚未取证
-  （建议下一轮在原厂 Linux 里取 `grep -c processor /proc/cpuinfo` 与
-  `dmesg | grep -i psci`）。只有确认为 PSCI 客户端，才在本 U-Boot 中启用
-  `ARMV8_PSCI` 并提供 `psci_system_reset()`；否则 Linux 侧不会等待内核级
-  CPU_ON，双核无法起来。
+- `SYSRESET_PSCI` 不可用——从 EL3 发 SMC 会落回我们自己的 EL3 向量表。已从板级
+  配置中去掉，改为 `SYSRESET_ZX279133`：SoC 没有可一步写入的复位寄存器，
+  `reset` 通过 WDT0 超时实现（见「已接入的路径」）。该路径只经过静态检查，
+  尚未在硬件上验证；首次试 `reset` 前请确保可断电。
+- 双 A53 的 SMP 走 PSCI，已实测确认。原厂 Linux：`grep -c processor
+  /proc/cpuinfo` = `2`，`psci: PSCIv1.0 detected in firmware.` / `Using standard
+  PSCI v0.2 function IDs` / `Trusted OS migration not required`，
+  `CPU1: Booted secondary processor 0x0000000001 [0x410fd034]`。所以原厂 U-Boot
+  是在 EL3 上真正的 PSCI 提供者（`psci_cpu_on` 可用），双核不是单核假象。
+  后果：本 U-Boot 要么启用 `ARMV8_PSCI` 并实现 `psci_cpu_on`/`psci_system_reset`，
+  要么在给 Linux 的设备树里只保留 `cpu@0`（单核降级）——不能什么都不做就交 DT
+  给一个 PSCI 客户端。前者的 CPU1 释放机制（TOPCRM 侧的上电/释放寄存器）尚无
+  厂商源码，是后续要取证或反推的一项。
 
 入口遵循 ARM64 Linux 启动约定：DDR、UART 已工作，计数器频率有效，MMU 关闭，
 数据缓存已按交接协议清理，进入非安全 EL1/EL2。不编造 CNTFRQ。LMB 分配限制在
@@ -136,6 +148,8 @@ Linux 的 512 MiB memory node 和 reserved-memory 由 Linux FIT 自身提供；
 
 ZWRT 的固定 IPsec/SE-DDR 区域分别位于 `0x8f800000` 和 `0x91000000`，
 后者与原厂 LMB 保留区重合，可作为该 32 MiB 保留区用途的一条线索，但尚未证实。
+原厂 Linux 的 `/proc/iomem` 也只报 `91000000-92ffffff : reserved`（无驱动名），
+说明两端都不用这块内存，用途仍是推测。
 Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们猜固定地址。
 
 ## 首次 RAM 启动
@@ -163,8 +177,10 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们
 5. 串口临时启动 ZWRT initramfs 可使用 `loady 0x84000000`，接收完成后执行
    `bootm 0x84000000#conf@133`；这需要发送裸 FIT，不能发送 sysupgrade tar。
 
-验证时注意：本阶段没有可用的 `reset`（见「执行级别」），需要重启时断电或
-用原厂加载器。原厂 `saveenv` 可用，但会改写 NAND 环境区，**不要使用**。
+验证时注意：`reset` 现在走 WDT0 超时（约 1 s 后掉电重启），但**这条路径未在硬件
+上验证过**；若 `reset` 没反应，说明 WDT0 的时钟 gate 或复位路由与本假设不符，
+串口会打印 `watchdog never became ready` 或 `did not reset the SoC`。原厂 `saveenv`
+可用，但会改写 NAND 环境区，**不要使用**。
 
 标准 `go` 的 cache/MMU 交接语义与 Linux 启动接口不同，原厂也没有该命令，
 不作为本移植验证入口。RAM 入口仍未验证，因此当前不能承诺替换原厂
