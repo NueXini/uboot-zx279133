@@ -92,5 +92,6 @@ RAM 第二阶段本身不受该预算约束，这里只是把数字留档给 P2�
 - 运行期占用（重定位地址、malloc 16 MiB、初始栈实际位置）必须上板读取，转 P0-C。
 - `.config` 未出现在 artifact 内：`actions/upload-artifact@v7` 默认跳过隐藏文件。
   已在该步骤加 `include-hidden-files: true`，待下一次 CI 运行确认。
-- 工具链版本只记录到“发行版 `gcc-aarch64-linux-gnu`”粒度，未固定 `--version` 输出；
-  需要可复现比对时再补充。
+- 工具链版本：CI 已新增 “Record toolchain versions” 步骤，并把
+  `gcc`/`ld` 的版本行写进 `build-report.txt` 的 `## Inputs` 段（同时记录
+  `defconfig` 名）；首次应用后的 run 待回填。

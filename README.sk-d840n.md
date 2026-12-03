@@ -155,6 +155,10 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们
 ## 首次 RAM 启动
 
 第 1 步（取证）已完成，结果见 [`doc/sk-d840n-p0a-capture.md`](doc/sk-d840n-p0a-capture.md)。
+完整操作步骤、观察点和记录模板见
+[P0-C 上板运行手册](doc/sk-d840n-p0c-bringup.md)；首测用
+`configs/zx279133_sk-d840n_debug_defconfig`（只比默认配置多禁自动启动与抬
+`LOGLEVEL` 两项，见手册第 2 节）。
 原厂 `help` 已确认提供 `bootm`、`loady`、`loadx`、`loadb`、`loads`、`tftpboot`、
 `bootp`、`ping`、`nand`、`mtd`、`md`/`mw`、`memtester`、`fdt`、`saveenv`，
 **没有** `booti`、`go`、`fatload`/`ext4load`、`mmc`、`usb`、`dhcp`。
@@ -162,14 +166,17 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们
 
 剩余步骤：
 
-1. 用 `loady 0x86000000`（ymodem，串口）把 RAM FIT 传入已确认空闲的
-   `0x86000000`；原厂没有预设 `loadaddr`，地址必须显式给出。
-2. 原厂支持标准 FIT 命令，候选形式为 `bootm 0x86000000#conf@133`；镜像头的
-   `text_offset`/`flags` 使 `booti_setup` 反算出同一地址，不会搬移镜像。
+1. 用 `loady 0x84000000`（ymodem，串口）把 RAM FIT 传入 `0x84000000`；原厂
+   没有预设 `loadaddr`，地址必须显式给出。不用 `0x86000000`：FIT 里 kernel 的
+   `load` 就是 `0x86000000`，从同一个地址加载会让 `bootm` 原地跳过搬运，测的是
+   另一条路径；`0x84000000` 是本阶段 `CONFIG_SYS_LOAD_ADDR`，FIT 尾部止于约
+   `0x846c590`，与目标地址不重叠。
+2. 原厂支持标准 FIT 命令，候选形式为 `bootm 0x84000000#conf@133`；镜像头的
+   `text_offset`/`flags` 使 `booti_setup` 反算出同一地址，不搬移镜像。
    `#conf@133` 这种带 unit address 的配置名在 FDT 中不常见，仍属待实测项；
-   若 `bootm` 报“找不到配置”，改用 `bootm 0x86000000` 或改配置节点名。
-3. 出现 `SK-D840N> ` 后先检查串口、计时和 `bdinfo`。默认三秒后执行本阶段
-   的 `zxboot`；可中断倒计时进入控制台。
+   若 `bootm` 报“找不到配置”，改用 `bootm 0x84000000` 或改配置节点名。
+3. 出现 `SK-D840N> ` 后先检查串口、计时和 `bdinfo`。默认版配置三秒后执行本阶段
+   的 `zxboot`；debug 版 `bootdelay=-1` 完全不会自动执行，也不会去读 NAND。
 4. 执行 `mtd list` 核对 NAND 型号、容量与分区，再用 `zxboot` 验证读取
    `kernel1`。现有机上 `kernel1` 仍是原厂镜像（见「flash 布局和启动格式」），
    所以这一步验证的是 NAND 读取、坏块跳读与 FIT 校验路径，**不是「启动 ZWRT」**；

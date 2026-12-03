@@ -9,8 +9,19 @@ permissions:
   contents: read
 
 jobs:
-  build-zx279133:
+  build:
+    name: build ${{ matrix.defconfig }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - defconfig: zx279133_sk-d840n_defconfig
+            out: sk-d840n
+            artifact: zx279133-sk-d840n
+          - defconfig: zx279133_sk-d840n_debug_defconfig
+            out: sk-d840n-debug
+            artifact: zx279133-sk-d840n-debug
 
     steps:
       - uses: actions/checkout@v7
@@ -22,18 +33,30 @@ jobs:
             build-essential bc bison ca-certificates device-tree-compiler flex \
             gcc-aarch64-linux-gnu libssl-dev python3 python3-pyelftools swig
 
-      - name: Build sk-d840n
+      - name: Record toolchain versions
+        run: |
+          aarch64-linux-gnu-gcc --version | head -1
+          aarch64-linux-gnu-ld --version | head -1
+          dtc --version
+
+      - name: Build ${{ matrix.defconfig }}
         env:
           CROSS_COMPILE: aarch64-linux-gnu-
           JOBS: 4
-        run: bash ./build-zx279133.sh
+        run: bash ./build-zx279133.sh out/${{ matrix.out }} ${{ matrix.defconfig }}
 
       - name: Verify RAM image and FIT
         run: |
           set -euo pipefail
-          cd out/sk-d840n
+          cd out/${{ matrix.out }}
           {
             echo "# SK-D840N build report"
+            echo
+            echo "## Inputs"
+            echo
+            echo "defconfig: ${{ matrix.defconfig }}"
+            aarch64-linux-gnu-gcc --version | head -1
+            aarch64-linux-gnu-ld --version | head -1
             echo
             echo "## Product sizes"
             ls -l u-boot u-boot.bin u-boot.dtb u-boot-sk-d840n-ram.itb
@@ -49,7 +72,7 @@ jobs:
             ./tools/mkimage -l u-boot-sk-d840n-ram.itb
             echo
             echo "## SHA256"
-            sha256sum u-boot.bin u-boot-sk-d840n-ram.itb
+            sha256sum u-boot.bin u-boot.dtb u-boot-sk-d840n-ram.itb
           } | tee build-report.txt
 
           # The vendor boot partition is 2 MiB; the flat installer slot that
@@ -62,34 +85,52 @@ jobs:
             echo "::warning::u-boot.bin ($size B) exceeds the 1408 KiB flat-slot budget"
           fi
 
-      - name: Upload sk-d840n
+      - name: Upload ${{ matrix.artifact }}
         uses: actions/upload-artifact@v7
         with:
-          name: zx279133-sk-d840n
+          name: ${{ matrix.artifact }}
           path: |
-            out/sk-d840n/u-boot
-            out/sk-d840n/u-boot.bin
-            out/sk-d840n/u-boot.dtb
-            out/sk-d840n/u-boot.map
-            out/sk-d840n/u-boot-sk-d840n-ram.itb
-            out/sk-d840n/.config
-            out/sk-d840n/build-report.txt
+            out/${{ matrix.out }}/u-boot
+            out/${{ matrix.out }}/u-boot.bin
+            out/${{ matrix.out }}/u-boot.dtb
+            out/${{ matrix.out }}/u-boot.map
+            out/${{ matrix.out }}/u-boot-sk-d840n-ram.itb
+            out/${{ matrix.out }}/.config
+            out/${{ matrix.out }}/build-report.txt
           if-no-files-found: error
           include-hidden-files: true
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build-zx279133
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
+      # Two artifacts carry the same inner file names, so keep them in
+      # separate directories and prefix the release copies instead of
+      # merging (merge-multiple would let one build overwrite the other).
       - uses: actions/download-artifact@v7
         with:
           pattern: zx279133-*
-          path: release
-          merge-multiple: true
+          path: download
+          merge-multiple: false
+
+      - name: Collect artefacts
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          for dir in download/*/; do
+            name=$(basename "$dir")
+            for file in u-boot u-boot.bin u-boot.dtb u-boot.map \
+                        u-boot-sk-d840n-ram.itb build-report.txt .config; do
+              if [ -f "$dir$file" ]; then
+                cp "$dir$file" "release/${name}-${file#.}"
+              fi
+            done
+          done
+          ls -l release
 
       - name: Create release
         env:

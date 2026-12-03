@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](doc/sk-d840n-p0a-capture.md) |
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](doc/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
-| P0-C RAM 基础验证 | 未开始 | 复位驱动已就绪（WDT0 超时，待硬件验证）；已确认原厂 Linux 是 PSCI 客户端，需先定 PSCI 策略（`ARMV8_PSCI` 还是单核 DT） |
+| P0-C RAM 基础验证 | 已备好，待上板 | 复位驱动已就绪（WDT0 超时，待硬件验证）；运行手册与 debug 配置已就绪（[P0-C 上板运行手册](doc/sk-d840n-p0c-bringup.md)、`configs/zx279133_sk-d840n_debug_defconfig`）；已确认原厂 Linux 是 PSCI 客户端，需先定 PSCI 策略（`ARMV8_PSCI` 还是单核 DT） |
 | P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入 |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 未开始 | 已确认原厂命令集无 `dhcp`，仅 `bootp`/`tftpboot` |
@@ -85,7 +85,11 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 ## P0-C：验证 RAM 控制台与交接
 
-沿用适配说明中的 RAM 首测步骤，不在这里另给一套固定下载地址。第一次启动建议准备一个只停留控制台的调试配置，避免三秒倒计时后立即访问 NAND；该配置应单独记录，不能让首测条件与默认配置混淆。
+沿用适配说明中的 RAM 首测步骤与 [上板运行手册](doc/sk-d840n-p0c-bringup.md)
+（下载地址、观察点、异常特征、记录模板都在那里），本节只保留验收顺序。
+第一次启动用 `configs/zx279133_sk-d840n_debug_defconfig`：`bootdelay=-1` 不会自动
+执行 `bootcmd`，数据路径不会被 NAND 访问污染；`LOGLEVEL=6` 才能看到 `reset` 的
+`route ...` 信息。该配置与默认配置只差这三行，已单独记录。
 
 验证顺序：
 
@@ -227,7 +231,9 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
    `cpu@0`。前者的卡点是 **CPU1 释放机制**（TOPCRM 侧的上电/释放寄存器）没有
    厂商源码，需要从原厂 U-Boot 二进制反推或从 ZWRT 内核侧找线索；建议先按
    单核 DT 跑通启动，再回头做 SMP。
-2. 上硬件首测（P0-C）：连续 10 次进控制台，同时验证新的 `reset` 路径。
+2. 上硬件首测（P0-C）：按 [上板运行手册](doc/sk-d840n-p0c-bringup.md) 执行，
+   用 `configs/zx279133_sk-d840n_debug_defconfig`（禁自动启动、`LOGLEVEL=6`）。
+   连续 10 次进控制台，同时验证新的 `reset` 路径。
    `reset` 应打印路由信息、约 1–2 s 后掉电重启；若打印
    `watchdog never became ready` 则是 LSP1 `0x34` 的 gate 位号/极性不符，
    若打印 `did not reset the SoC` 则是复位路由 `0x10e10208` bit 4 未生效，
