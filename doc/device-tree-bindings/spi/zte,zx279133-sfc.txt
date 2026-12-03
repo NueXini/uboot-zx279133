@@ -1,0 +1,139 @@
+ZTE ZX279133 SPI-MEM flash controller (U-Boot)
+================================================
+
+This driver follows the register definitions and PIO transaction sequence in
+ZWRT/target/linux/zte/patches-7.3/180-spi-zx279133-sfc.patch.
+
+Enable CONFIG_SPI, CONFIG_DM_SPI, CONFIG_OF_CONTROL and
+CONFIG_SPI_ZX279133_SFC. The controller option selects CONFIG_CLK,
+CONFIG_SPI_MEM and CONFIG_SYSCON (which selects CONFIG_REGMAP). SPI-NAND also
+requires CONFIG_MTD, CONFIG_DM_MTD and CONFIG_MTD_SPI_NAND. There is no separate
+GigaDevice Kconfig option in this tree.
+
+Firmware handoff and clock provider
+-----------------------------------
+Vendor firmware must have initialised DDR and the SPI pinmux before U-Boot
+uses this driver. The SPI driver obtains pclk and wclk by name and enables both
+at the inherited rate. Before changing the divider it masks IRQ sources,
+acknowledges pending causes, clears TRIGGER and waits for idle. Inherited error
+status is discarded if idle is reached; an idle timeout fails probe without
+changing the divider. It then requests the controller spi-max-frequency through
+clk_set_rate(wclk) and reads its actual rate. Clock register programming, gates
+and reset belong to the LSP0 clock provider; the SPI driver uses only the clock
+API.
+
+The board uses clocks = <&lsp0 0>, <&lsp0 1> for pclk/wclk. The minimal provider
+uses the 100 MHz SFC parent and rounds its six-bit divider up, so the wire rate
+does not exceed the request. It preserves the firmware PLLs and peripheral bus
+divider. pclk is a gate only; no pclk rate query is required. Both controller
+and child speed limits must allow the resulting wire clock; a lower slave
+request fails instead of silently overclocking the device.
+
+Required controller properties
+------------------------------
+- compatible: "zte,zx279133-sfc"
+- reg: controller MMIO range; Linux uses address 0x10d0f000, size 0x1000.
+  Encode the cells according to the parent bus.
+- clocks: two clock specifiers, pclk followed by wclk.
+- clock-names: "pclk", "wclk". The wclk rate must be nonzero and is the
+  actual SPI wire rate, following Linux's clock interpretation.
+- spi-max-frequency: nonzero controller speed limit in Hz, at least wclk.
+- #address-cells: <1>
+- #size-cells: <0>
+
+Optional controller property
+----------------------------
+- zte,spi-chipselect: <&syscon offset mask>, exactly the Linux tuple format.
+  The offset must be aligned to four bytes; mask must have exactly one bit set.
+  Before each transaction the driver clears the mask to select CS0, preserving
+  all other register bits. Linux's tuple is <&lsp0_clk 0x2c 0x20000000>.
+  In U-Boot the board uses <&lsp0_syscon 0x2c 0x20000000>; lsp0_syscon must
+  resolve to a syscon register map for the same LSP0 bank. If the property
+  is absent, firmware must already have selected CS0; the driver does not
+  touch the route register. A malformed property or failed syscon access is
+  an error, not a request to use the firmware route.
+
+Interrupt and reset properties are not required by this polling driver.
+Existing Linux properties may remain, but the driver does not consume them.
+Linux's optional boot-mode strap checks and "active" pinctrl selection are
+not implemented here. The board must enable this node only for SPI-NAND and
+arrange the correct pinmux before probe.
+
+Child properties
+----------------
+- compatible: "spi-nand"
+- reg: <0>; only one chip select is supported.
+- spi-max-frequency: mandatory for this driver, at least the provider's wclk.
+  A request below the actual wire rate fails with -ERANGE. The SPI controller
+  driver does not retune the clock in response to each slave request.
+- spi-tx-bus-width / spi-rx-bus-width: 1, 2 or 4 according to board wiring;
+  the standard default is 1. SPI mode 0, active-low CS, MSB first only.
+
+Example controller/child fragment (two address and two size cells on parent):
+
+    /* lsp0 is the clock provider: IDs 0/1 are pclk/wclk and the actual
+     * configured wire rate is 50 MHz. lsp0_syscon maps the LSP0 bank.
+     */
+    spi@10d0f000 {
+        compatible = "zte,zx279133-sfc";
+        reg = <0x0 0x10d0f000 0x0 0x1000>;
+        clocks = <&lsp0 0>, <&lsp0 1>;
+        clock-names = "pclk", "wclk";
+        spi-max-frequency = <50000000>;
+        zte,spi-chipselect = <&lsp0_syscon 0x2c 0x20000000>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+        status = "okay";
+
+        flash@0 {
+            compatible = "spi-nand";
+            reg = <0>;
+            spi-max-frequency = <50000000>;
+            spi-tx-bus-width = <1>;
+            spi-rx-bus-width = <1>;
+        };
+    };
+
+Transfer rules and limits
+-------------------------
+Only the SPI-MEM interface is implemented. Commands are one byte on one lane,
+STR only. The Linux format leaves command count/lane fields at zero for this
+case, encodes address byte count as (nbytes - 1) << 5, uses bit 4 for a multi-lane
+address, and uses data lane selectors 0/4/5 for single/dual/quad. Address length
+is at most four bytes; multi-lane addresses must match the data lane count.
+
+Dummy encoding and its Linux restrictions are preserved exactly. Multi-lane
+dummy lengths at least as large as the lane count are rejected. In particular,
+GD5F2GQ5's 1-4-4 read (four dummy bytes on four lanes) and 1-2-2 read (two dummy
+bytes on two lanes) are rejected. Its standard 1-1-4, 1-1-2 and 1-1-1 read
+variants remain available; the SPI-NAND core selects a supported variant.
+Single/quad PROGRAM LOAD and RANDOM PROGRAM LOAD, READ ID, GET/SET FEATURE,
+WRITE ENABLE/DISABLE, PAGE READ, PROGRAM EXECUTE, BLOCK ERASE and RESET use
+the ordinary SPI-MEM command path. ECC remains the SPI-NAND core/device's job.
+
+The 64-byte FIFO is sixteen words, not a transaction limit. adjust_op_size()
+does not shorten a page operation. PIO services the available word count while
+the original command remains active, including the GD5F2GQ5's 2048+128 bytes.
+The opcode, address and full (nbytes - 1) length are programmed once. This
+avoids replaying PROGRAM LOAD and losing earlier FIFO-sized portions of a page.
+Unaligned buffers and final one-to-three-byte words are handled explicitly.
+
+IRQ causes are polled with the same 0x37 source enable as Linux; no CPU IRQ
+handler is registered. FIFO/idle waits have 100 ms timeouts and completion has
+a one-second timeout. Both status and IRQ errors (mask 0x36) are checked. Every
+started operation masks sources, acknowledges causes, clears TRIGGER and waits
+for idle on exit, including failures. Any error after operation validation marks
+the instance unusable for further operations until reboot or a separately
+implemented reset recovery, even if STOP reaches idle: FIFO contents after an
+abort are not documented. There is no speculative FIFO flush or reset recovery.
+A successful controller transaction does not by itself imply a successful NAND
+program/erase: the SPI-NAND core must still check the device feature status.
+
+Validation still required on target
+-----------------------------------
+Review the board's final configuration and DTS, then verify on hardware JEDEC
+identification, page+OOB reads across FIFO boundaries, and bounded failure when
+controller or FIFO progress stalls. Program/erase verification requires a
+designated scratch erase block. Start with the board's single-lane setup;
+wider lanes require separately verified wiring. Source/static validation does
+not establish hardware timing or the actual clock provider's behaviour.

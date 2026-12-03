@@ -870,6 +870,15 @@ config INTEL_MID_SERIAL
 	  Select this to enable a UART for Intel MID platforms.
 	  This uses the ns16550 driver as a library.
 
+config ZX279133_SERIAL
+	bool "ZTE ZX279133 UART support"
+	depends on DM_SERIAL && OF_CONTROL
+	help
+	  Enable the ZTE PL011 variant with its own register offsets and flag
+	  bits. Prior firmware must initialize the UART, clocks, reset and
+	  pinmux. The current-speed DT property must describe that baud rate
+	  and match the U-Boot console rate. Changing the rate is unsupported.
+
 config PL01X_SERIAL
 	bool "ARM PL010 and PL011 driver"
 	depends on DM_SERIAL

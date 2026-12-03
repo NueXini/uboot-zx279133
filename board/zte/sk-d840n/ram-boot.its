@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0+
+/dts-v1/;
+/ {
+	description = "Skyworth SK-D840N RAM U-Boot second stage";
+	#address-cells = <1>;
+	images {
+		kernel {
+			description = "U-Boot with ARM64 Linux image header";
+			data = /incbin/("u-boot.bin");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			load = <0x86000000>;
+			entry = <0x86000000>;
+			hash { algo = "sha256"; };
+		};
+		fdt {
+			description = "SK-D840N second-stage device tree";
+			data = /incbin/("u-boot.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			hash { algo = "sha256"; };
+		};
+	};
+	configurations {
+		default = "conf@133";
+		conf@133 {
+			description = "Skyworth SK-D840N";
+			kernel = "kernel";
+			fdt = "fdt";
+		};
+	};
+};

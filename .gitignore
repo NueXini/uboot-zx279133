@@ -45,6 +45,8 @@
 *.ti-*
 # Build tree
 /build*
+!/build-zx279133.sh
+/out/
 
 #
 # Top-level generic files

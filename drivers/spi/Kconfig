@@ -646,6 +646,20 @@ config XILINX_SPI
 	  For more info on Xilinx SPI Register Definitions and Overview
 	  see driver file - drivers/spi/xilinx_spi.c
 
+config SPI_ZX279133_SFC
+	bool "ZTE ZX279133 SPI-MEM flash controller"
+	depends on OF_CONTROL
+	select CLK
+	select SPI_MEM
+	select SYSCON
+	help
+	  Enable the ZX279133 SPI-MEM controller for SPI-NAND with a 64-byte
+	  FIFO in PIO mode. Supports single-lane commands and single, dual or
+	  quad address/data phases. Vendor firmware must initialise DDR and
+	  pinmux. The pclk and wclk clocks are enabled through the clock API;
+	  their provider owns clock setup and controller reset.
+	  The optional zte,spi-chipselect syscon tuple selects chip select 0.
+
 config ZYNQ_SPI
 	bool "Zynq SPI driver"
 	help

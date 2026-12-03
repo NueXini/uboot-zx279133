@@ -9,6 +9,7 @@ else
 obj-y += serial.o
 endif
 
+obj-$(CONFIG_ZX279133_SERIAL) += serial_zx279133.o
 obj-$(CONFIG_PL01X_SERIAL) += serial_pl01x.o
 obj-$(CONFIG_$(PHASE_)SYS_NS16550_SERIAL) += serial_ns16550.o
 

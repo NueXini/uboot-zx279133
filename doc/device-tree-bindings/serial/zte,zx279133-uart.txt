@@ -1,0 +1,94 @@
+ZTE ZX279133 UART in U-Boot
+================================
+
+Enable CONFIG_DM_SERIAL, CONFIG_OF_CONTROL and CONFIG_ZX279133_SERIAL.
+This is a polled DM driver for a UART initialized by prior firmware.
+
+Required properties:
+- compatible: "zte,zx279133-uart".
+- reg: UART register range (UART0 is 0x10d0d000, size 0x1000).
+- current-speed: actual baud rate established by prior firmware, as a u32.
+  CONFIG_BAUDRATE and the effective console baud rate must match this value.
+- status: "okay" if the node was disabled.
+
+Use /chosen/stdout-path and optionally /aliases/serial0 to select the console.
+Keep the UART and its ancestor buses in the pre-relocation DT (bootph-all).
+The driver has DM_FLAG_PRE_RELOC. It does not provide a DEBUG_UART backend.
+
+Example under a bus with two address cells and two size cells; 115200 here
+is illustrative and must be replaced if the firmware uses another rate:
+
+    aliases {
+        serial0 = &uart0;
+    };
+
+    chosen {
+        stdout-path = "serial0:115200n8";
+    };
+
+    uart0: serial@10d0d000 {
+        compatible = "zte,zx279133-uart";
+        reg = <0 0x10d0d000 0 0x1000>;
+        current-speed = <115200>;
+        status = "okay";
+        bootph-all;
+    };
+
+Firmware handoff requirements
+-----------------------------
+
+Prior firmware must enable the UART and its clocks, deassert reset, select
+UART pinmux, and establish line format and divisors. Probe does not reset,
+flush, enable, reformat or re-clock the UART. setbrg() returns success only
+for current-speed and returns -EINVAL for any other rate, without MMIO writes.
+current-speed is a declaration, not a measurement or a request to reprogram
+hardware. Runtime baud-rate changes are unsupported; U-Boot's serial_setbrg()
+discards the driver's error, so changing the baudrate environment variable can
+still change software state without changing the UART. Keep it fixed.
+
+When deriving the U-Boot DT from the Linux DTS, remove assigned-clocks,
+assigned-clock-parents and assigned-clock-rates from the UART node. DM core
+calls clk_set_defaults() before driver probe, so these properties can alter
+the inherited rate even though this driver never calls the clock API. Clocks,
+resets, interrupts and arm,primecell-periphid are not consumed by this driver.
+No automatic pinmux or reset initialization is provided.
+
+Use only the ZTE compatible in the U-Boot node if CONFIG_PL01X_SERIAL is also
+enabled. A fallback "arm,pl011" can bind the standard driver, whose offsets
+are incompatible. Linux uses a PrimeCell ID override of 0x001feffe via its
+220-serial-pl011-zx279133.patch; U-Boot matches the ZTE compatible directly.
+
+Register evidence and layout
+----------------------------
+
+Linux v7.3 drivers/tty/serial/amba-pl011.c, pl011_zte_offsets and vendor_zte:
+https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/tty/serial/amba-pl011.c?h=v7.3
+
+Linux v7.3 include/linux/amba/serial.h, ZX_UART011_* and ZX_UART01x_FR_*:
+https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/include/linux/amba/serial.h?h=v7.3
+
+The local ZWRT 220-serial-pl011-zx279133.patch selects vendor_zte for
+0x001feffe and uses ZX_UART011_DR/FR with readl/writel for early output.
+vendor_zte specifies 32-bit MMIO and a 16-byte FIFO. All offsets below are
+relative to the UART base:
+
+    DR       0x04    Data [7:0]; FE/PE/BE/OE in bits 8/9/10/11
+    FR       0x14    RXFE bit 4, TXFF bit 5, RXFF bit 6, TXFE bit 7
+                     ZTE BUSY bit 8, DSR bit 3, CTS bit 1, RI bit 0
+    IBRD     0x24    Integer baud divisor
+    FBRD     0x28    Fractional baud divisor
+    LCRH     0x30    Shared RX/TX line control
+    CR       0x34    Control
+    IFLS     0x38    FIFO interrupt levels
+    IMSC     0x40    Interrupt mask
+    RIS      0x44    Raw interrupt status
+    MIS      0x48    Masked interrupt status
+    ICR      0x4c    Interrupt clear
+    DMACR    0x50    DMA control
+
+Only DR and FR are used. TX returns -EAGAIN while TXFF is set. RX returns
+-EAGAIN while RXFE is set, -EIO for a consumed byte with any DR error bit,
+and otherwise the low byte. No standard PL011 RSR/ECR offset is assumed.
+Input pending tests !RXFE; output pending tests !TXFE || BUSY, including the
+shift register. The UART clock source/rate and divisor programming sequence
+on the booted board have not been measured, so baud reprogramming is deferred.

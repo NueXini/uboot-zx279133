@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0+
+if ARCH_ZX279133
+
+config TARGET_SKYWORTH_SK_D840N
+	bool "Skyworth SK-D840N (vendor-initialized second stage)"
+	select SPI_ZX279133_SFC
+	select ZX279133_SERIAL
+	select ZX279133_GPIO
+	select CLK_ZX279133
+	select MTD
+	select DM_MTD
+	select MTD_SPI_NAND
+	select CMD_MTD
+	select DM_GPIO
+	select DM_SERIAL
+	select SPI
+	select DM_SPI
+	select LMB_LIMIT_DMA_BELOW_RAM_TOP if LMB
+	help
+	  Run U-Boot as a RAM second stage after the vendor firmware has
+	  initialized DDR, pinmux and the EL3 secure monitor on SK-D840N.
+
+config SYS_VENDOR
+	default "zte"
+
+config SYS_SOC
+	default "zx279133"
+
+config SYS_BOARD
+	default "sk-d840n"
+
+config SYS_CONFIG_NAME
+	default "zx279133"
+
+config LNX_KRNL_IMG_TEXT_OFFSET_BASE
+	default 0x80000000
+
+endif

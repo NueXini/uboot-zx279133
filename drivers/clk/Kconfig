@@ -1,5 +1,12 @@
 menu "Clock"
 
+config CLK_ZX279133
+	bool "ZTE ZX279133 second-stage SFC clocks"
+	depends on CLK && REGMAP && SYSCON
+	help
+	  Control the SPI-NAND clock divider and gates while preserving the
+	  PLLs and peripheral bus dividers configured by vendor firmware.
+
 config CLK
 	bool "Enable clock driver support"
 	depends on DM

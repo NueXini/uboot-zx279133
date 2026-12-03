@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	model = "Skyworth SK-D840N (RAM second stage)";
+	compatible = "skyworth,sk-d840n", "zte,zx279133";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	aliases {
+		serial0 = &uart0;
+		spi0 = &spifc;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		secmon@9ff70000 {
+			reg = <0 0x9ff70000 0 0x90000>;
+			no-map;
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	/* IDs are local to this minimal U-Boot provider: 0=pclk, 1=wclk. */
+	lsp0: sfc-clock-controller {
+		compatible = "zte,zx279133-uboot-sfc-clk";
+		#clock-cells = <1>;
+		zte,lsp0 = <&lsp0_syscon>;
+		zte,topcrm = <&topcrm>;
+	};
+
+	keys {
+		compatible = "gpio-keys";
+		reset {
+			label = "reset";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* No automatic LED writes: pin mux is inherited from vendor firmware. */
+	leds {
+		compatible = "gpio-leds";
+		power {
+			label = "power";
+			gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+			default-state = "keep";
+		};
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		bootph-all;
+
+		uart0: serial@10d0d000 {
+			compatible = "zte,zx279133-uart";
+			reg = <0 0x10d0d000 0 0x1000>;
+			current-speed = <115200>;
+			bootph-all;
+		};
+
+		lsp0_syscon: syscon@10d00000 {
+			compatible = "syscon";
+			reg = <0 0x10d00000 0 0x100>;
+		};
+		topcrm: syscon@10e10000 {
+			compatible = "syscon";
+			reg = <0 0x10e10000 0 0x60>;
+		};
+
+		gpio0: gpio@10d10000 {
+			compatible = "zte,zx279133-gpio";
+			reg = <0 0x10d10000 0 0x40>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			ngpios = <16>;
+		};
+
+		spifc: spi@10d0f000 {
+			compatible = "zte,zx279133-sfc";
+			reg = <0 0x10d0f000 0 0x1000>;
+			clocks = <&lsp0 0>, <&lsp0 1>;
+			clock-names = "pclk", "wclk";
+			zte,spi-chipselect = <&lsp0_syscon 0x2c 0x20000000>;
+			spi-max-frequency = <50000000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			flash@0 {
+				compatible = "spi-nand";
+				reg = <0>;
+				spi-max-frequency = <50000000>;
+				spi-tx-bus-width = <1>;
+				spi-rx-bus-width = <1>;
+				partitions {
+					compatible = "fixed-partitions";
+					#address-cells = <1>;
+					#size-cells = <1>;
+					partition@0 {
+						label = "boot";
+						reg = <0 0x200000>;
+						read-only;
+					};
+					partition@200000 {
+						label = "ubiconcat0";
+						reg = <0x200000 0x2000000>;
+						read-only;
+					};
+					partition@2200000 {
+						label = "kernel1";
+						reg = <0x2200000 0x2000000>;
+						read-only;
+					};
+					partition@4200000 {
+						label = "others";
+						reg = <0x4200000 0x600000>;
+						read-only;
+					};
+					partition@4800000 {
+						label = "parameter tags";
+						reg = <0x4800000 0x400000>;
+						read-only;
+					};
+					partition@4c00000 {
+						label = "usercfg";
+						reg = <0x4c00000 0x800000>;
+						read-only;
+					};
+					partition@5400000 {
+						label = "middleware";
+						reg = <0x5400000 0x400000>;
+						read-only;
+					};
+					partition@5800000 {
+						label = "wlan";
+						reg = <0x5800000 0x400000>;
+						read-only;
+					};
+					partition@5c00000 {
+						label = "ubiconcat1";
+						reg = <0x5c00000 0xa400000>;
+						read-only;
+					};
+				};
+			};
+		};
+	};
+};

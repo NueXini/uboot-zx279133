@@ -704,6 +704,15 @@ config NOMADIK_GPIO
 	  into a number of banks each with 32 GPIOs. The GPIOs for a device are
 	  defined in the device tree with one node for each bank.
 
+config ZX279133_GPIO
+	bool "ZTE ZX279133 GPIO support"
+	depends on DM_GPIO && OF_CONTROL
+	help
+	  Enable the five 16-bit GPIO banks in the ZTE ZX279133. Each bank
+	  is a separate DT node with ngpios set to 16, or 6 for the last bank.
+	  Pinmux must already select GPIO in prior firmware. This driver only
+	  controls GPIO direction and data; it does not configure interrupts.
+
 config ZYNQMP_GPIO_MODEPIN
 	bool "ZynqMP gpio modepin"
 	depends on DM_GPIO && ZYNQMP_FIRMWARE

@@ -1,0 +1,98 @@
+ZTE ZX279133 GPIO banks in U-Boot
+=====================================
+
+Enable CONFIG_DM_GPIO, CONFIG_OF_CONTROL and CONFIG_ZX279133_GPIO.
+Each hardware bank is a separate DM GPIO device.
+
+Required properties per bank:
+- compatible: "zte,zx279133-gpio".
+- reg: bank register range, size 0x40.
+- gpio-controller.
+- #gpio-cells: 2, bank-local line offset and standard GPIO flags.
+- ngpios: 16 for banks 0..3, 6 for bank 4.
+
+Optional properties:
+- gpio-bank-name: bank name for U-Boot GPIO lookup and commands.
+  Defaults to the device name (for example, "gpio@10d10000"). A trailing
+  separator such as "gpio0_" makes bank-local command names easier to read.
+- gpio-line-names: standard line names handled by the GPIO uclass.
+
+    gpio4: gpio@10d10100 {
+        compatible = "zte,zx279133-gpio";
+        reg = <0 0x10d10100 0 0x40>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        ngpios = <6>;
+        gpio-bank-name = "gpio4_";
+    };
+
+Consumers use <&gpio4 0 GPIO_ACTIVE_HIGH>, for example. The GPIO uclass handles
+active-low flags; the driver accesses physical data levels. Bank numbering in
+Linux gpio-ranges does not equal the physical pinctrl bank numbering. Avoid
+hard-coded global GPIO numbers, which depend on DM probe order.
+
+Register and bank evidence
+-------------------------
+
+The local ZWRT target/linux/zte/patches-7.3/120-gpio-zx279133.patch
+provides this layout and readw/writew access semantics. The matching
+files/arch/arm64/boot/dts/zte/zx279133.dtsi defines these bank ranges:
+
+    Bank    Physical base    Lines    Valid mask
+    0       0x10d10000       16       0xffff
+    1       0x10d10040       16       0xffff
+    2       0x10d10080       16       0xffff
+    3       0x10d100c0       16       0xffff
+    4       0x10d10100        6       0x003f
+
+The driver derives its valid mask from required ngpios. It rejects values
+other than 6 or 16; the DT author must assign the correct width to each bank.
+Every request, data/direction operation and get_function checks valid offsets.
+The standard GPIO translation helper also bounds phandle offsets by ngpios.
+
+All registers below are 16 bits wide at 4-byte spacing, relative to a bank:
+
+    DIR          0x00    1 = output, 0 = input
+    IRQ_MODE     0x04
+    IRQ_LEVEL    0x08
+    IRQ_RISING   0x0c
+    IRQ_FALLING  0x10
+    DATA         0x14    Input/data read
+    SET          0x18    Write 1 to set the corresponding output latch
+    CLEAR        0x1c    Write 1 to clear the corresponding output latch
+    IRQ_MASK     0x28
+    IRQ_ENABLE   0x2c
+    IRQ_PENDING  0x30
+    IRQ_ACK      0x34
+
+Only DIR, DATA, SET and CLEAR are accessed. Direction uses a 16-bit RMW that
+preserves all other bits, including unimplemented upper lines in bank 4.
+Output first writes the requested latch level through atomic SET/CLEAR, then
+enables the output driver. Probe performs no register writes. IRQ state is
+left as supplied by firmware; no U-Boot GPIO interrupt support is provided.
+DIR RMW assumes normal single-threaded U-Boot use and no concurrent writer
+from another CPU, interrupt handler or firmware agent.
+
+Pinmux and physical pins
+------------------------
+
+The local Linux pinctrl patch uses a separate pin controller at
+0x10e20000. Its six physical pin banks contain 15, 10, 18, 13, 10 and 4 pins;
+these are not the five GPIO register banks. GPIO-to-pinctrl mappings in the
+Linux DTS, with pinctrl pins numbered 0..69, are:
+
+    GPIO bank 0: line 0 -> pin 14; lines 1..14 -> pins 0..13;
+                 line 15 -> pin 15
+    GPIO bank 1: lines 0..8 -> pins 16..24; lines 9..12 -> pins 66..69;
+                 lines 13..15 -> pins 25..27
+    GPIO bank 2: lines 0..15 -> pins 28..43
+    GPIO bank 3: lines 0..15 -> pins 44..59
+    GPIO bank 4: lines 0..5 -> pins 60..65
+
+This GPIO driver does not program the separate pinmux. Prior firmware must
+have selected GPIO for every line used by U-Boot. Copying Linux gpio-ranges
+or pinctrl properties does not implement that operation in this driver.
+get_function reports DIR, not whether a pad is muxed to GPIO. A successful
+GPIO request therefore does not prove physical pad connectivity. Register
+semantics follow the supplied Linux patch; hardware verification remains
+necessary for pinmux state, signal routing and board-specific polarity.
