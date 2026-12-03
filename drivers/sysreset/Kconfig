@@ -64,6 +64,17 @@ config SYSRESET_CV1800B
 	help
 	  Enable system reset support for Sophgo cv1800b SoC.
 
+config SYSRESET_ZX279133
+	bool "ZTE ZX279133 system reset through WDT0"
+	depends on SYSRESET && ARCH_ZX279133
+	select REGMAP
+	select SYSCON
+	help
+	  Reset the ZX279133 by loading WDT0 with a one second timeout and
+	  waiting for it to expire. The SoC has no reset register that a
+	  second-stage U-Boot can write instead. The watchdog counter is only
+	  armed on a reset request, so it never fires during ordinary boot.
+
 config POWEROFF_GPIO
 	bool "Enable support for GPIO poweroff driver"
 	depends on DM_GPIO

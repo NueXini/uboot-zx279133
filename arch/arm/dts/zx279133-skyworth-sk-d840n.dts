@@ -95,6 +95,32 @@
 			reg = <0 0x10e10000 0 0x60>;
 		};
 
+		/* WDT0 reset routing bit, in the TOPCRM block at 0x208. */
+		topcrm_wdt: syscon@10e10208 {
+			compatible = "zte,zx279133-wdt-reset", "syscon";
+			reg = <0 0x10e10208 0 0x4>;
+		};
+
+		/* WDT0 clock gates live in the LSP1 clock controller. */
+		lsp1_clk: syscon@14f00000 {
+			compatible = "syscon";
+			reg = <0 0x14f00000 0 0x100>;
+		};
+
+		/*
+		 * No register resets the SoC directly; WDT0 with a one second
+		 * timeout does, which is also how the vendor Linux kernel does it.
+		 * The counter stays halted until `reset` is requested.
+		 */
+		wdt0: watchdog@14f09000 {
+			compatible = "zte,zx279133-watchdog";
+			reg = <0 0x14f09000 0 0x1000>;
+			zte,lsp1-clock = <&lsp1_clk>;
+			zte,reset-controller = <&topcrm_wdt>;
+			zte,reset-offset = <0>;
+			zte,reset-mask = <0x10>;
+		};
+
 		gpio0: gpio@10d10000 {
 			compatible = "zte,zx279133-gpio";
 			reg = <0 0x10d10000 0 0x40>;
