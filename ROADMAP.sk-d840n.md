@@ -12,10 +12,10 @@
 
 | 阶段 | 状态 | 备注 |
 | --- | --- | --- |
-| P0-A 原厂取证 | 第一轮完成 | `help`/`printenv`/`bdinfo`/启动日志已取得，见 [取证清单](doc/sk-d840n-p0a-capture.md)；第二轮四项待办 |
-| P0-B 构建验证 | 部分完成 | GitHub Actions 已接入；本次修掉了配置文件名不带 `_defconfig` 后缀、导致 `make` 无法解析目标的缺陷；产物尺寸待回填 |
+| P0-A 原厂取证 | 第二轮 1/4 完成 | `help`/`printenv`/`bdinfo`/启动日志已取得；第二轮已确认槽头布局（`kernel0`/`kernel1` 首页相同、均为原厂镜像），见 [取证清单](doc/sk-d840n-p0a-capture.md)。PSCI 角色、32 MiB 归属、复位手段三项待 Linux 侧取证 |
+| P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](doc/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
 | P0-C RAM 基础验证 | 未开始 | 依赖第二轮取证（PSCI 角色、复位手段） |
-| P0-D 只读启动 ZWRT | 未开始 | 槽头布局待第二轮取证确认 |
+| P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入 |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 未开始 | 已确认原厂命令集无 `dhcp`，仅 `bootp`/`tftpboot` |
 | P2-A / P2-B / P3 | 未开始 | 原厂环境变量扇区位置未知，写 NAND 前必须查明 |
@@ -57,14 +57,24 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 保持当前不准备本地环境、不运行本地编译的约束。后续如安排构建，优先使用现成的 AArch64 Linux 构建环境或 CI；入口见 [构建脚本](build-zx279133.sh) 和适配说明。本文不新增安装脚本或执行远端任务。
 
-首次构建应保存：
+首次构建应保存的证据（本轮已取得）：
 
 - 对应源码快照、工具链版本、实际构建命令、完整日志和最终 `.config`。
 - `u-boot` ELF、map 文件、`u-boot.bin`、RAM FIT，以及各产物的长度和 SHA256。
 - ELF 入口、各段范围、BSS 和初始栈估算、重定位后占用与 malloc 配额的核对结果。
 - 使用本树镜像工具列出的 FIT 配置、load/entry、内核类型、压缩方式和哈希信息。
 
-重点复核 [板级配置](configs/zx279133_sk-d840n_defconfig)、[RAM FIT 描述](board/zte/sk-d840n/ram-boot.its) 与 [平台初始化](arch/arm/mach-zx279133/init.c) 的一致性。确认镜像包含控制 DTB，ARM64 Image 头和实际入口相符，PSCI 复位提供者存在，LMB 分配不会落到未映射的高地址。
+**状态：静态部分已关闭。** 首组产物取自 `95a3e70c` 的 CI run `47105239609`：快照与命令、
+产物尺寸与哈希、ELF 段与入口、FIT 结构均记在 [构建记录](doc/sk-d840n-p0b-build.md)。要点：`u-boot.bin` 435,240 B
+（425.0 KiB，占 1408 KiB flat-slot 预算 30.2%），入口 `0x86000000`，尾部附加控制 DTB
+7,512 B，RAM FIT 443,792 B；Image 头的 `text_offset`/`flags` 使 `booti_setup()` 反算出的
+落点仍是 `0x86000000`，与 FIT `load`/`entry` 一致。
+
+仍未闭合的两项：重定位、malloc 与初始栈的实际占用只能上板读取，转 P0-C；`.config`
+因 `actions/upload-artifact` 默认跳过隐藏文件而未进 artifact，已在工作流加
+`include-hidden-files: true`，待下一次 CI 确认。
+
+重点复核 [板级配置](configs/zx279133_sk-d840n_defconfig)、[RAM FIT 描述](board/zte/sk-d840n/ram-boot.its) 与 [平台初始化](arch/arm/mach-zx279133/init.c) 的一致性。确认镜像包含控制 DTB，ARM64 Image 头和实际入口相符，LMB 分配不会落到未映射的高地址。PSCI 复位提供者在当前配置中本来就不存在（见适配说明「执行级别」），不由本项关闭，而是由第二轮取证与复位驱动承接。
 
 **通过标准：** 构建、链接和镜像结构检查通过，并将产物尺寸带回内存占用表。构建通过后仍需单独进行 RAM 入口验证。
 
@@ -100,7 +110,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 - 保存 ZTE 头解析、长度、CRC 与 FIT 校验结果，最后执行新阶段的 `zxboot`。
 - 从 Linux 日志核对实际 DDR、reserved-memory、PSCI、设备树和目标系统，确认启动的是预期 ZWRT。
 
-**通过标准：** 可重复读到一致的有效槽数据，并从新阶段进入现有 ZWRT；读取失败应返回控制台，不能继续启动未校验数据。
+**通过标准：** 可重复读到一致的有效槽数据，并从新阶段进入现有槽内容；读取失败应返回控制台，不能继续启动未校验数据。注意现机 `kernel0`/`kernel1` 均为原厂镜像，所以本阶段能证明的是 NAND 读取与 FIT 校验路径正确；「进入 ZWRT」需要先写入 ZWRT 包，属 P2。
 
 遇到 SFC 错误后，按当前实现重新启动再排查。继承的 NAND core 坏块缓存限制见适配说明，重复执行 `zxboot` 不能证明错误已经恢复。此阶段不通过擦写、重新标坏来“修复”读数。
 
@@ -210,8 +220,15 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 ## 下一轮最值得做的三件事
 
-1. 收集原厂 `help`、`printenv`、`bdinfo` 与完整启动日志，确认 RAM 入口和地址证据。
-2. 在另行安排的已有构建环境取得第一组可核对产物及日志，核验镜像实际占用。
-3. 进行一次只停留控制台的 RAM 首测；其稳定后，再验证 NAND 与 `zxboot`。
+1. 完成第二轮串口取证的 Linux 侧三项：原厂 Linux 是否 PSCI 客户端、
+   `[0x91000000,0x93000000)` 32 MiB 的归属、复位/看门狗控制器是否已被原厂驱动接管。
+   槽头布局一项已实测确认（`kernel0`/`kernel1` 首 2048 字节页相同、头 CRC 与长度算式
+   均成立），见 [取证清单](doc/sk-d840n-p0a-capture.md)；PSCI 结论决定是否启用 `ARMV8_PSCI`。
+2. 用 ZWRT `patches-7.3/140-watchdog-zx279133.patch` 里已写明的寄存器实现 ZX279133
+   watchdog/sysreset 驱动（WDT `0x14f09000`、reset 路由 syscon `0x10e10208`），
+   把 `reset` 命令还回来，使 P0-C 的第 5 项可验证。动手前先核对与
+   `drivers/clk/clk_zx279133.c` 的 gate/divider 是否冲突。
+3. 建立 P1-A 的注入测试：`nanddev_isbad_checked()` 的失败传播，以及 `zxboot`
+   头与 FIT 解析。目前 `test/` 对该接口零覆盖，而 CI 是唯一编译入口。
 
-完成以上三项后，再根据实测障碍决定下一轮是修入口、修 SFC，还是开始最小网络移植。这样每轮工作都能用具体证据判断是否推进。
+之后才是 P0-C 的 RAM 首测（连续 10 次进控制台），其稳定后再验证 NAND 与 `zxboot`。

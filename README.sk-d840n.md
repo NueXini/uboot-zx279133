@@ -6,6 +6,8 @@ ZX279133 SoC 与 SK-D840N 板级目标。基础提交为 `339ff442`。
 后续工作、依赖和验收标准见 [ROADMAP.sk-d840n.md](ROADMAP.sk-d840n.md)。
 
 **当前交付是实验性的 RAM 第二阶段移植，已由 GitHub Actions 编译，尚未上板验证。**
+构建产物的尺寸、段范围与镜像头核对结果见
+[`doc/sk-d840n-p0b-build.md`](doc/sk-d840n-p0b-build.md)。
 继续由原厂 bootloader 完成 DDR 训练、PLL/电源、串口 pinmux 和 EL3 初始化；
 本阶段在原厂启动 Linux 的位置接管。已有 ZWRT DTS 和驱动不能确定首级启动头、
 DDR 训练、安全启动及 boot 分区内部布局，因此输出文件不能直接替换 flash 中的
@@ -76,6 +78,7 @@ U-Boot 自身占用**；链接地址沿用不变。原厂保留的 `[0x91000000,
 | --- | --- |
 | 本阶段 MMU 普通内存窗口 | `[0x80000000, 0x88000000)`，128 MiB |
 | U-Boot 链接/入口 | `0x86000000` |
+| 实测镜像占用 | `0x86000000` 起 435,240 B，止于 `0x8606a428`（含 Image 头与附加控制 DTB） |
 | 重定位、malloc、栈 | 从 `0x88000000` 向下分配，malloc 配额 16 MiB |
 | 初始栈 | 相对 BSS + `0x80000`，由 ARM64 通用启动代码计算 |
 | 厂商槽读取缓冲区 | `0x84000000`，最大 `0x01f80000` 字节 |
@@ -86,6 +89,27 @@ U-Boot 自身占用**；链接地址沿用不变。原厂保留的 `[0x91000000,
 原厂 `printenv` 中**没有 `loadaddr`**：向本阶段传镜像时必须显式给出地址。
 原厂 `bootdelay=1`，可中断窗口只有 1 秒；需要更长窗口时用 `setenv bootdelay 3`
 （只在 RAM 中生效，**不要 `saveenv`**，该命令会写 NAND 环境区）。
+
+### 构建产物（实测）
+
+以 `95a3e70c` 的 CI run `47105239609` 为准，详见
+[构建记录](doc/sk-d840n-p0b-build.md)。
+
+| 产物 | 字节 | SHA256（前 8 位） |
+| --- | --- | --- |
+| `u-boot.bin`（Image 头 + 代码 + 附加 DTB） | 435,240 | `85da13e6` |
+| `u-boot.dtb` | 7,512 | `b4d57863` |
+| `u-boot-sk-d840n-ram.itb` | 443,792 | `5130370d` |
+
+ELF 入口与 FIT `load`/`entry` 均为 `0x86000000`；`__bss_end` 在 `0x86060390`，
+可执行映像止于 `_end=0x860686d0`，其后 7,512 B 是与 `u-boot.dtb` 逐字节相同的
+控制 DTB。`u-boot.bin` 占 1408 KiB flat-slot 预算的 30.2%，未触发超预算告警。
+
+Image 头声明 `text_offset=0x06000000`（`TEXT_BASE − 0x80000000`）、
+`image_size=890,168`、`flags=0x0a`。`booti_setup()` 据此反算的落点仍是
+`0x86000000`，`flags` bit3 也允许该基址，因此标准 `bootm` 不会搬移镜像——
+但这是静态推演，仍以原厂串口实测为准。`image_size` 含 512 KiB 初始栈余量，
+比实际载荷大 454,928 B，不是文件长度。
 
 ### 执行级别
 
@@ -126,13 +150,16 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们
 
 1. 用 `loady 0x86000000`（ymodem，串口）把 RAM FIT 传入已确认空闲的
    `0x86000000`；原厂没有预设 `loadaddr`，地址必须显式给出。
-2. 原厂支持标准 FIT 命令，候选形式为 `bootm 0x86000000#conf@133`。
+2. 原厂支持标准 FIT 命令，候选形式为 `bootm 0x86000000#conf@133`；镜像头的
+   `text_offset`/`flags` 使 `booti_setup` 反算出同一地址，不会搬移镜像。
    `#conf@133` 这种带 unit address 的配置名在 FDT 中不常见，仍属待实测项；
    若 `bootm` 报“找不到配置”，改用 `bootm 0x86000000` 或改配置节点名。
 3. 出现 `SK-D840N> ` 后先检查串口、计时和 `bdinfo`。默认三秒后执行本阶段
    的 `zxboot`；可中断倒计时进入控制台。
-4. 执行 `mtd list` 核对 NAND 型号、容量与分区，再用 `zxboot` 验证读取已有
-   ZWRT `kernel1`。该命令只读槽数据，不更新原厂槽选择元数据。
+4. 执行 `mtd list` 核对 NAND 型号、容量与分区，再用 `zxboot` 验证读取
+   `kernel1`。现有机上 `kernel1` 仍是原厂镜像（见「flash 布局和启动格式」），
+   所以这一步验证的是 NAND 读取、坏块跳读与 FIT 校验路径，**不是「启动 ZWRT」**；
+   后者要先把 ZWRT 包写进槽，属于 P2。该命令只读槽数据，不更新原厂槽选择元数据。
 5. 串口临时启动 ZWRT initramfs 可使用 `loady 0x84000000`，接收完成后执行
    `bootm 0x84000000#conf@133`；这需要发送裸 FIT，不能发送 sysupgrade tar。
 
@@ -165,11 +192,24 @@ U-Boot 后可启动或可救援。
 | awifi | `0x0fc00000` | `0x00400000` |
 
 原厂 `mtdparts` 还有一个覆盖整个芯片的 `whole`（{{SECRET_di4f5q48}}）视图，不属于
-独立分区，本树未建模。先前版本把 `0x00200000` 标成 `ubiconcat0`、把
+独立分区，本树未建模。第二轮 `mtd list` 输出的 14 个分区名称与边界与上表逐项一致。先前版本把 `0x00200000` 标成 `ubiconcat0`、把
 `0x05c00000` 起 164 MiB 标成 `ubiconcat1`，那是 AN758x 的 UBI 假设；
 实测厂商使用的是上述命名与边界，`kernel0` 是原厂实际引导的槽。
-两个槽都按独立槽处理，不是 UBI 容器；槽内头格式仅在 `kernel1` 上被
-ZWRT 打包方式使用过，`kernel0` 内容尚未采样。
+两个槽都按独立槽处理，不是 UBI 容器。槽头布局已在第二轮取证中实测确认
+（日志 `../docs/TTL_UBoot_Command2.txt`）：`kernel0` 与 `kernel1` 的第一个
+2048 字节页**逐字节相同**（原厂 `crc32 0x8f000000 0x800` = `0xa9c99f6c`），
+头部声明的是同一份载荷（`fit_crc = 0x2fec7cea`、`total = 0x0129f050`），
+`mtd bad kernel1` 未列出任何坏块。
+
+两槽现存内容都是原厂 2025-04-17 构建的 OSGI 镜像：版本串 `V2.0.0`、产品串
+`ZXIC 133 UNI V2.0.0 286632 CM OSGI`、时间戳 `202504171613`，与原厂 U-Boot
+构建时间 `20250417161359` 同批，**不是 ZWRT 包**。ZWRT 打包会用 `DEVICE_MODEL`
+和自己的版本串覆盖 `0x24` / `0x90` 两个字段。因此 `zxboot` 现在从 `kernel1`
+读到的是原厂镜像。
+
+头 CRC 只覆盖声明字段，载荷是否真的相同要等全槽读取后校验 `0x60`；若 `kernel1`
+的实际载荷与头部声明不符，`zxboot` 会在 FIT CRC 阶段报错 —— 这本身也是 P0-D 的
+有效结论，不是失败。
 
 原厂 NAND 识别结果为 `c8-92-c8`（GigaDevice/ESMT），256 MiB，128 KiB 块，
 2048 字节页 + 64 字节 OOB。本树 `drivers/mtd/nand/spi/gigadevice.c` 已包含该
@@ -184,6 +224,29 @@ DT 的分区只读标记防止通过这些分区误写；它不等于硬件写�
 
 ZWRT kernel1 内容是 `0x1e0` 字节 ZTE 头 + FIT + 16 字节对齐填充。
 包最大 `0x01f80000`，32 MiB 槽预留四个 128 KiB 坏块。
+
+第二轮取证已用实测值逐项核对 `zxboot.c` 的头校验，全部成立：
+
+| 字段 | `kernel1` 实测值 |
+| --- | --- |
+| `0x00` magic | 16 字节 outer magic（`zx_magic[]`），逐字节一致 |
+| `0x50` flag / `0x5c` 头大小 | `1` / `0x1e0` |
+| `0x54` total / `0x68` image total | 均为 `0x0129f050`（18.62 MiB，槽内余量 `0xd60fb0`） |
+| `0x58` fit_size | `0x0129ee63`，`total == 0x1e0 + ALIGN(fit_size,16)` 成立 |
+| `0x60` 载荷 CRC32 | `0x2fec7cea`，需全槽读取后才能验证 |
+| `0x64` rootfs 偏移 / `0x6c` rootfs 大小 | 均为 `0`，确认为纯 FIT 槽 |
+| `0x110` 头 CRC32 | `0x852fe247`，与 `crc32(header+0x14, 0xfc)` 计算结果一致 |
+| `0x104` / `0x108` | 原厂写 `0x01000000` / `0`，本树 `mkfw` 留 0；含义未知，`zxboot` 不校验 |
+
+`0x70` 的 32 字节槽位表与 `ZWRT/target/linux/zte/mkfw/zte-onu-mkfw.py` 的
+`SLOT_PART_BOUNDS` 逐字节一致，说明该打包脚本的头部描述是准确的。
+
+交叉核对用的黄金值：原厂 `crc32 0x8f000000 0x800` = **`0xa9c99f6c`**（两槽相同）。
+本阶段 `mtd read kernel1` 后对同一 2048 字节取 CRC 必须得到相同值；不同即说明
+ECC、OOB 或坏块跳读语义与原厂不一致，应先解释差异再谈启动。
+
+`boot` 分区首 0x20 字节为 `00 02 00 14`、12 个零字节、`"133s"`（0x10）、`00 a0 00 00`，
+格式尚未解析，留作 P3 首级替换的取证材料。
 本阶段重读完整槽时从逻辑偏移零重新遍历坏块，保持与 `nandwrite -p` 相同的
 跳坏块数据顺序；不可纠正 ECC 失败立即返回控制台。
 头/载荷 CRC 用于检错，FIT 哈希按标准 `bootm` 验证，不提供数字签名认证。

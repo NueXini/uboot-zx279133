@@ -75,6 +75,7 @@ jobs:
             out/sk-d840n/.config
             out/sk-d840n/build-report.txt
           if-no-files-found: error
+          include-hidden-files: true
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
