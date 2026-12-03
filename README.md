@@ -1,7 +1,7 @@
 # SK-D840N / ZX279133 U-Boot fork
 
 SK-D840N 实验性 RAM 第二阶段适配见 [README.sk-d840n.md](README.sk-d840n.md)。
-使用 `zx279133_skyworth_sk-d840n_defconfig`；该目标尚未编译或上板验证。
+使用 `zx279133_sk-d840n_defconfig`；该目标尚未编译或上板验证。
 后续阶段、验收标准和实施建议见 [ROADMAP.sk-d840n.md](ROADMAP.sk-d840n.md)。
 
 以下保留 fork 基础的 AN758x 说明，其中 Web 恢复和刷写方式仅适用于 AN758x 目标。
