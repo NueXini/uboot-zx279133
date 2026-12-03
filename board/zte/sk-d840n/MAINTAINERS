@@ -3,7 +3,7 @@ S:	Experimental
 F:	arch/arm/mach-zx279133/
 F:	arch/arm/dts/zx279133-skyworth-sk-d840n.dts
 F:	board/zte/sk-d840n/
-F:	configs/zx279133_skyworth_sk-d840n_defconfig
+F:	configs/zx279133_sk-d840n_defconfig
 F:	include/configs/zx279133.h
 F:	drivers/clk/clk_zx279133.c
 F:	drivers/gpio/zx279133_gpio.c

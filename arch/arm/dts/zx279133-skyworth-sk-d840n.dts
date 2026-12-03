@@ -26,6 +26,15 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+		/*
+		 * Vendor U-Boot reserves this 32 MiB (bdinfo lmb reserved.reg[0]).
+		 * Its purpose is not known yet; keep it out of Linux rather than
+		 * hand memory that some other agent may still use.
+		 */
+		vendor-secure@91000000 {
+			reg = <0 0x91000000 0 0x2000000>;
+			no-map;
+		};
 		secmon@9ff70000 {
 			reg = <0 0x9ff70000 0 0x90000>;
 			no-map;
@@ -114,13 +123,20 @@
 					compatible = "fixed-partitions";
 					#address-cells = <1>;
 					#size-cells = <1>;
+					/*
+					 * Vendor layout, copied from the factory
+					 * `mtdparts` environment variable. Every entry
+					 * is read-only until the install path exists:
+					 * the vendor environment lives in NAND too and
+					 * its sector has not been located yet.
+					 */
 					partition@0 {
 						label = "boot";
 						reg = <0 0x200000>;
 						read-only;
 					};
 					partition@200000 {
-						label = "ubiconcat0";
+						label = "kernel0";
 						reg = <0x200000 0x2000000>;
 						read-only;
 					};
@@ -155,8 +171,33 @@
 						read-only;
 					};
 					partition@5c00000 {
-						label = "ubiconcat1";
-						reg = <0x5c00000 0xa400000>;
+						label = "phoneapp0";
+						reg = <0x5c00000 0x200000>;
+						read-only;
+					};
+					partition@5e00000 {
+						label = "phoneapp1";
+						reg = <0x5e00000 0x200000>;
+						read-only;
+					};
+					partition@6000000 {
+						label = "osgi0";
+						reg = <0x6000000 0x1e00000>;
+						read-only;
+					};
+					partition@7e00000 {
+						label = "osgi1";
+						reg = <0x7e00000 0x1e00000>;
+						read-only;
+					};
+					partition@9c00000 {
+						label = "plugin_data";
+						reg = <0x9c00000 0x6000000>;
+						read-only;
+					};
+					partition@fc00000 {
+						label = "awifi";
+						reg = <0xfc00000 0x400000>;
 						read-only;
 					};
 				};

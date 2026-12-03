@@ -32,10 +32,35 @@ jobs:
         run: |
           set -euo pipefail
           cd out/sk-d840n
-          ls -l u-boot u-boot.bin u-boot.dtb u-boot.map u-boot-sk-d840n-ram.itb
-          aarch64-linux-gnu-readelf -h u-boot | grep -E 'Class:|Machine:|Entry point'
-          aarch64-linux-gnu-size u-boot
-          ./tools/mkimage -l u-boot-sk-d840n-ram.itb
+          {
+            echo "# SK-D840N build report"
+            echo
+            echo "## Product sizes"
+            ls -l u-boot u-boot.bin u-boot.dtb u-boot-sk-d840n-ram.itb
+            echo
+            echo "## ELF"
+            aarch64-linux-gnu-readelf -h u-boot |
+              grep -E 'Class:|Machine:|Entry point'
+            echo
+            echo "## Sections"
+            aarch64-linux-gnu-size -A u-boot
+            echo
+            echo "## FIT"
+            ./tools/mkimage -l u-boot-sk-d840n-ram.itb
+            echo
+            echo "## SHA256"
+            sha256sum u-boot.bin u-boot-sk-d840n-ram.itb
+          } | tee build-report.txt
+
+          # The vendor boot partition is 2 MiB; the flat installer slot that
+          # P2 will use is 1408 KiB. Report the tighter budget, do not fail:
+          # the RAM second stage is not restricted by it.
+          size=$(stat -c %s u-boot.bin)
+          budget=$((1408 * 1024))
+          echo "u-boot.bin is $size bytes, flat-slot budget $budget bytes"
+          if [ "$size" -gt "$budget" ]; then
+            echo "::warning::u-boot.bin ($size B) exceeds the 1408 KiB flat-slot budget"
+          fi
 
       - name: Upload sk-d840n
         uses: actions/upload-artifact@v7
@@ -48,6 +73,7 @@ jobs:
             out/sk-d840n/u-boot.map
             out/sk-d840n/u-boot-sk-d840n-ram.itb
             out/sk-d840n/.config
+            out/sk-d840n/build-report.txt
           if-no-files-found: error
 
   release:
