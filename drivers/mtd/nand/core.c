@@ -19,13 +19,14 @@
 #include <linux/printk.h>
 
 /**
- * nanddev_isbad() - Check if a block is bad
+ * nanddev_isbad_checked() - Check if a block is bad
  * @nand: NAND device
  * @pos: position pointing to the block we want to check
  *
- * Return: true if the block is bad, false otherwise.
+ * Return: 1 if the block is bad, 0 if it is good, a negative error code if
+ *	   the bad block marker could not be read.
  */
-bool nanddev_isbad(struct nand_device *nand, const struct nand_pos *pos)
+int nanddev_isbad_checked(struct nand_device *nand, const struct nand_pos *pos)
 {
 	if (nanddev_bbt_is_initialized(nand)) {
 		unsigned int entry;
@@ -35,7 +36,15 @@ bool nanddev_isbad(struct nand_device *nand, const struct nand_pos *pos)
 		status = nanddev_bbt_get_block_status(nand, entry);
 		/* Lazy block status retrieval */
 		if (status == NAND_BBT_BLOCK_STATUS_UNKNOWN) {
-			if (nand->ops->isbad(nand, pos))
+			status = nand->ops->isbad(nand, pos);
+			/*
+			 * Leave the entry unknown if the marker could not be
+			 * read, so that a later call can retry.
+			 */
+			if (status < 0)
+				return status;
+
+			if (status)
 				status = NAND_BBT_BLOCK_FACTORY_BAD;
 			else
 				status = NAND_BBT_BLOCK_GOOD;
@@ -45,12 +54,25 @@ bool nanddev_isbad(struct nand_device *nand, const struct nand_pos *pos)
 
 		if (status == NAND_BBT_BLOCK_WORN ||
 		    status == NAND_BBT_BLOCK_FACTORY_BAD)
-			return true;
+			return 1;
 
-		return false;
+		return 0;
 	}
 
 	return nand->ops->isbad(nand, pos);
+}
+EXPORT_SYMBOL_GPL(nanddev_isbad_checked);
+
+/**
+ * nanddev_isbad() - Check if a block is bad
+ * @nand: NAND device
+ * @pos: position pointing to the block we want to check
+ *
+ * Return: true if the block is bad, false otherwise.
+ */
+bool nanddev_isbad(struct nand_device *nand, const struct nand_pos *pos)
+{
+	return nanddev_isbad_checked(nand, pos) > 0;
 }
 EXPORT_SYMBOL_GPL(nanddev_isbad);
 
@@ -70,7 +92,11 @@ int nanddev_markbad(struct nand_device *nand, const struct nand_pos *pos)
 	unsigned int entry;
 	int ret = 0;
 
-	if (nanddev_isbad(nand, pos))
+	ret = nanddev_isbad_checked(nand, pos);
+	if (ret < 0)
+		return ret;
+
+	if (ret)
 		return 0;
 
 	ret = nand->ops->markbad(nand, pos);
@@ -132,8 +158,16 @@ EXPORT_SYMBOL_GPL(nanddev_isreserved);
 static int nanddev_erase(struct nand_device *nand, const struct nand_pos *pos)
 {
 	unsigned int entry;
+	int ret;
 
-	if (nanddev_isbad(nand, pos) || nanddev_isreserved(nand, pos)) {
+	ret = nanddev_isbad_checked(nand, pos);
+	if (ret < 0) {
+		pr_warn("failed to read BBM of block @%llx (err = %d)\n",
+			nanddev_pos_to_offs(nand, pos), ret);
+		return ret;
+	}
+
+	if (ret || nanddev_isreserved(nand, pos)) {
 		pr_warn("attempt to erase a bad/reserved block @%llx\n",
 			nanddev_pos_to_offs(nand, pos));
 		if (nanddev_isreserved(nand, pos))

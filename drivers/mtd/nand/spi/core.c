@@ -967,7 +967,7 @@ static int spinand_mtd_write(struct mtd_info *mtd, loff_t to,
 	return ret;
 }
 
-static bool spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
+static int spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
 {
 	struct spinand_device *spinand = nand_to_spinand(nand);
 	u8 marker[2] = { };
@@ -986,13 +986,13 @@ static bool spinand_isbad(struct nand_device *nand, const struct nand_pos *pos)
 	if (ret == -EOPNOTSUPP) {
 		/* Retry with ECC in case raw access is not supported */
 		req.mode = MTD_OPS_PLACE_OOB;
-		spinand_read_page(spinand, &req);
+		ret = spinand_read_page(spinand, &req);
 	}
 
-	if (marker[0] != 0xff || marker[1] != 0xff)
-		return true;
+	if (ret < 0)
+		return ret;
 
-	return false;
+	return marker[0] != 0xff || marker[1] != 0xff;
 }
 
 static int spinand_mtd_block_isbad(struct mtd_info *mtd, loff_t offs)
@@ -1008,7 +1008,7 @@ static int spinand_mtd_block_isbad(struct mtd_info *mtd, loff_t offs)
 #ifndef __UBOOT__
 	mutex_lock(&spinand->lock);
 #endif
-	ret = nanddev_isbad(nand, &pos);
+	ret = nanddev_isbad_checked(nand, &pos);
 #ifndef __UBOOT__
 	mutex_unlock(&spinand->lock);
 #endif

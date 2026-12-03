@@ -160,8 +160,10 @@ struct nand_device;
  *	     Marker) so that future call to struct_nand_ops->isbad() return
  *	     true
  * @isbad: check whether a block is bad or not. This method should just read
- *	   the BBM and return whether the block is bad or not based on what it
- *	   reads
+ *	   the BBM and return 1 if the block is bad, 0 if it is good and a
+ *	   negative error code if the BBM could not be read. A failed read must
+ *	   never be reported as a bad block, otherwise the caller might cache a
+ *	   wrong status in its BBT
  *
  * These are all low level operations that should be implemented by specialized
  * NAND layers (SPI NAND, raw NAND, ...).
@@ -169,7 +171,7 @@ struct nand_device;
 struct nand_ops {
 	int (*erase)(struct nand_device *nand, const struct nand_pos *pos);
 	int (*markbad)(struct nand_device *nand, const struct nand_pos *pos);
-	bool (*isbad)(struct nand_device *nand, const struct nand_pos *pos);
+	int (*isbad)(struct nand_device *nand, const struct nand_pos *pos);
 };
 
 /**
@@ -829,6 +831,8 @@ static inline bool nanddev_io_iter_end(struct nand_device *nand,
 	     !nanddev_io_iter_end(nand, iter);				\
 	     nanddev_io_iter_next_block(nand, iter))
 
+int nanddev_isbad_checked(struct nand_device *nand,
+			  const struct nand_pos *pos);
 bool nanddev_isbad(struct nand_device *nand, const struct nand_pos *pos);
 bool nanddev_isreserved(struct nand_device *nand, const struct nand_pos *pos);
 int nanddev_markbad(struct nand_device *nand, const struct nand_pos *pos);

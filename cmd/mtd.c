@@ -559,8 +559,18 @@ static int do_mtd_io(struct cmd_tbl *cmdtp, int flag, int argc,
 
 	/* Search for the first good block after the given offset */
 	off = start_off;
-	while (mtd_block_isbad(mtd, off))
+	for (;;) {
+		ret = mtd_block_isbad(mtd, off);
+		if (ret < 0) {
+			printf("Failed to get bad block at 0x%08llx\n", off);
+			goto out_free_buf;
+		}
+
+		if (!ret)
+			break;
+
 		off += mtd->erasesize;
+	}
 
 	led_activity_blink();
 
@@ -570,10 +580,18 @@ static int do_mtd_io(struct cmd_tbl *cmdtp, int flag, int argc,
 	/* Loop over the pages to do the actual read/write */
 	while (remaining) {
 		/* Skip the block if it is bad */
-		if (mtd_is_aligned_with_block_size(mtd, off) &&
-		    mtd_block_isbad(mtd, off)) {
-			off += mtd->erasesize;
-			continue;
+		if (mtd_is_aligned_with_block_size(mtd, off)) {
+			ret = mtd_block_isbad(mtd, off);
+			if (ret < 0) {
+				printf("Failed to get bad block at 0x%08llx\n",
+				       off);
+				goto out_free_buf;
+			}
+
+			if (ret > 0) {
+				off += mtd->erasesize;
+				continue;
+			}
 		}
 
 		if (read)
@@ -602,6 +620,7 @@ static int do_mtd_io(struct cmd_tbl *cmdtp, int flag, int argc,
 		       (unsigned long)(speed >> 10));
 	}
 
+out_free_buf:
 	led_activity_off();
 
 	if (!ret && dump)
@@ -928,7 +947,14 @@ static int do_nand_write_test(struct cmd_tbl *cmdtp, int flag, int argc,
 	       mtd->name, off, len, mtd->erasesize);
 	while (len > 0) {
 		printf("\r  block at %llx ", off);
-		if (mtd_block_isbad(mtd, off)) {
+		ret = mtd_block_isbad(mtd, off);
+		if (ret < 0) {
+			printf("Failed to get bad block at 0x%08llx\n", off);
+			ret = CMD_RET_FAILURE;
+			goto out_put_mtd;
+		}
+
+		if (ret) {
 			printf("marked bad, skipping\n");
 		} else {
 			ret = nand_write_test(mtd, off);
@@ -1066,6 +1092,7 @@ static int do_mtd_nand_read_test(struct cmd_tbl *cmdtp, int flag, int argc,
 	int			stat[NAND_READ_STATUS_OK + 1];
 	enum nand_read_status	ret;
 	u_char			*buf;
+	int			isbad;
 
 	if (argc < 2)
 		return CMD_RET_USAGE;
@@ -1105,17 +1132,24 @@ static int do_mtd_nand_read_test(struct cmd_tbl *cmdtp, int flag, int argc,
 		ret = nand_read_block_check(mtd, off, mtd->erasesize, buf);
 		stat[ret]++;
 
+		isbad = mtd_block_isbad(mtd, off);
+		if (isbad < 0) {
+			printf("Failed to get bad block at 0x%08llx\n", off);
+			free(buf);
+			goto test_error;
+		}
+
 		switch (ret) {
 		case NAND_READ_STATUS_BAD_BLOCK:
 		case NAND_READ_STATUS_BITFLIP_MAX:
 		case NAND_READ_STATUS_UNRELIABLE:
-			if (!mtd_block_isbad(mtd, off))
+			if (!isbad)
 				printf("\r  block at 0x%llx: should be marked "
 				       "as BAD\n", off);
 			break;
 
 		case NAND_READ_STATUS_OK:
-			if (mtd_block_isbad(mtd, off))
+			if (isbad)
 				printf("\r  block at 0x%llx: marked as BAD, but "
 				       "probably is GOOD\n", off);
 			break;
@@ -1152,6 +1186,7 @@ static int do_mtd_bad(struct cmd_tbl *cmdtp, int flag, int argc,
 {
 	struct mtd_info *mtd;
 	loff_t off;
+	int ret = CMD_RET_SUCCESS;
 
 	if (argc < 2)
 		return CMD_RET_USAGE;
@@ -1167,14 +1202,21 @@ static int do_mtd_bad(struct cmd_tbl *cmdtp, int flag, int argc,
 
 	printf("MTD device %s bad blocks list:\n", mtd->name);
 	for (off = 0; off < mtd->size; off += mtd->erasesize) {
-		if (mtd_block_isbad(mtd, off))
+		ret = mtd_block_isbad(mtd, off);
+		if (ret < 0) {
+			printf("Failed to get bad block at 0x%08llx\n", off);
+			ret = CMD_RET_FAILURE;
+			goto out_put_mtd;
+		}
+
+		if (ret > 0)
 			printf("\t0x%08llx\n", off);
 	}
 
 out_put_mtd:
 	put_mtd_device(mtd);
 
-	return CMD_RET_SUCCESS;
+	return ret;
 }
 
 #ifdef CONFIG_AUTO_COMPLETE

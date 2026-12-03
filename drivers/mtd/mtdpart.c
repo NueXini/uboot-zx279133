@@ -753,10 +753,27 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
 
 	if (master->_block_isbad) {
 		uint64_t offs = 0;
+		int ret;
 
 		while (offs < slave->size) {
-			if (mtd_block_isbad(master, offs + slave->offset))
+			loff_t ofs = offs + slave->offset;
+
+			ret = mtd_block_isbad(master, ofs);
+			if (ret < 0) {
+				/*
+				 * Report once and stop scanning: a controller
+				 * that cannot read the marker fails for every
+				 * block, and a per-block warning would flood
+				 * the console.
+				 */
+				printk(KERN_WARNING"mtd: partition \"%s\": failed to read bad block marker at 0x%llx -- bad block count may be wrong\n",
+				       part->name, (unsigned long long)ofs);
+				break;
+			}
+
+			if (ret > 0)
 				slave->ecc_stats.badblocks++;
+
 			offs += slave->erasesize;
 		}
 	}
