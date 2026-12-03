@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](doc/sk-d840n-p0a-capture.md) |
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](doc/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
-| P0-C RAM 基础验证 | 已备好，待上板 | 复位驱动已就绪（WDT0 超时，待硬件验证）；运行手册与 debug 配置已就绪（[P0-C 上板运行手册](doc/sk-d840n-p0c-bringup.md)、`configs/zx279133_sk-d840n_debug_defconfig`）；已确认原厂 Linux 是 PSCI 客户端，需先定 PSCI 策略（`ARMV8_PSCI` 还是单核 DT） |
+| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常，详见 [首轮实测](docs/p0c-run1.md)；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；已确认原厂 Linux 是 PSCI 客户端，且**厂商固件已在 EL3 提供 PSCI、CPU1 已由其拉起**，故 U-Boot 侧保持单核 DT、Linux 侧用 `method = "smc"` 复用即可 |
 | P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入 |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 未开始 | 已确认原厂命令集无 `dhcp`，仅 `bootp`/`tftpboot` |

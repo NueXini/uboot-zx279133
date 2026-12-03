@@ -148,12 +148,22 @@ bootm 0x84000000#conf@133
 
 按顺序观察并记录：
 
-1. `## Loading kernel ...` / `Loading fdt ...` 之类，以及是否出现
-   `Moving Image from 0x… to 0x…`。出现=原厂开了 `CONFIG_CMD_BOOTI`，走
-   `booti_setup()` 按 `text_offset` 反算落点（`boot/bootm.c:687` 由
-   `IS_ENABLED(CONFIG_CMD_BOOTI)` 守卫）；不出现=直接把 kernel 子镜像 load
-   到 FIT 的 `load` 并跳 `entry`，两条路终点都是 `0x86000000`。
-   **这一行是否出现必须记下来**，它决定 P0-D 里 `zxboot` 的交接假设怎么写。
+1. 从 `## Loading kernel from FIT Image at 84000000 ...` 到 `Starting kernel ...`
+   的整段原厂 `bootm` 输出，照抄。
+   **不要再用 `Moving Image from 0x… to 0x…` 判断原厂是否启用
+   `CONFIG_CMD_BOOTI`**（本节早期版本的判据是错的）：该行只在
+   `boot/bootm.c:681` 的 `IS_ENABLED(CONFIG_CMD_BOOTI)` 分支里、且
+   `relocated_addr != load`（`boot/bootm.c:694`）时才打印；我们的 Image 头
+   `text_offset=0`，`booti_setup()` 反算出的落点与原地址相同，所以**即使开了
+   `booti` 也不会打印**。首轮实测印证了这一点（`docs/p0c-run1.md`）。
+   真正要记的是：`Load Address` / `Entry Point`（应均为 `0x86000000`）、
+   `Verifying Hash Integrity ... OK`、`Loading Device Tree to 0x…`、
+   `ft_board_setup` / `ft_fixup_flash` 之后的每一行。
+   已知且无害的两行：`NOTICE: reserving fdt memory region failed`（原厂
+   `boot_get_fdt` 对超顶部的 reserved-memory 的抱怨）和
+   `Unable to update property /soc/bdinfo:vid_list, err=FDT_ERR_NOTFOUND`
+   （原厂 `ft_board_setup` 要写 `vid`，我们的 DT 没有该节点——记下来，
+   它是 P0-D/P2 若需要 `vid` 行为时的待补项，不影响启动）。
 2. 出现 `CPU:   ZTE ZX279133 (vendor-initialized second stage)`
    （`arch/arm/mach-zx279133/init.c:69`）以及提示符 `SK-D840N> `。
 3. debug 版 `bootdelay=-1`，不会自动执行任何命令；提示符应当一直停住。
@@ -244,7 +254,7 @@ reset
 
 放到 `docs/p0c-run1.md` 或直接写在日志尾部：
 
-| 轮次 | 进入方式 | 进控制台 | `Bytes transferred` | `crc32` 一致 | `Moving Image` 行 | `relocaddr` | `sp start` | 备注 |
+| 轮次 | 进入方式 | 进控制台 | `Bytes transferred` | `crc32` 一致 | `Entry Point` | `relocaddr` | `sp start` | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 冷启动 | | | | | | | |
 | 2 | 继承重启 | | | | | | | |
@@ -273,10 +283,13 @@ reset
 
 ## 11. 待回填
 
-- [ ] `Moving Image from …` 是否出现（决定原厂是否启用 `CONFIG_CMD_BOOTI`）
 - [ ] 重定位地址、malloc 基址、栈实际位置
 - [ ] `sleep 10` 实测秒数
 - [ ] `reset` 路径与时延（1 s 还是 2 s）
 - [ ] 十轮结果
 - [ ] `.config` 已进入 artifact（上一次因隐藏文件被跳过，
       `include-hidden-files: true` 待下一次 CI 确认）
+- [x] ~~`Moving Image from …` 是否出现（决定原厂是否启用 `CONFIG_CMD_BOOTI`）~~
+      判据作废，见 Step 3 第 1 条与 `docs/p0c-run1.md`
+- [ ] `env_set_default()` 导入失败（`errno = 22`）的根因，见
+      `docs/p0c-run1.md` 的「问题 1」
