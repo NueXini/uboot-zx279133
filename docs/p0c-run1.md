@@ -171,6 +171,82 @@ Unable to update property /soc/bdinfo:vid_list, err=FDT_ERR_NOTFOUND
 **看门狗超时复位这条设计路径仍未验证**，P2 的看门狗恢复不能据此认为已具备。
 
 
+## 问题 6：`reset` 之后原厂引导卡死在 DDR 初始化（run 2 新发现，P0-C 阻塞项）
+
+第二轮日志 `docs/TTL_UBOOT_SK-D840N_2.txt`：`reset` 之后原厂第二阶段起得来，但
+`pll init, cpu freq=880 MHz`（冷启动是 `1000 MHz`），`crpm init ok` 之后**再无任何输出**，
+`DDR3 8bit 1600 Mbps` 一行从未出现 → 卡死在 DDR 初始化，只能拔电恢复。
+
+run 1 的 `reset` 是正常的（1000 MHz → DDR 起来 → 原厂 Linux 起内核）。两轮唯一的差别是
+复位前我们这一侧做过什么：
+
+| 轮次 | 复位前做过的命令 | 复位结果 |
+| --- | --- | --- |
+| run 1 | `?` / `dm tree` / `bdinfo` / `sleep 10` | 正常，1000 MHz |
+| run 2 | `bdinfo` / `sleep 10` / **`mtd list`** | 卡死，880 MHz |
+
+首要嫌疑：`mtd list` 触发 SFC 驱动（`drivers/spi/zx279133_sfc.c:355`）probe，
+而 `drivers/clk/clk_zx279133.c:39-52` 的 `zx_clk_set_rate()` 会对 LSP/CRPM 块的
+`SFC_CTRL` 写分频（`SFC_DIV_MASK` = `GENMASK(11, 6)`）并打开门控。WDT0 复位看来
+**不复位 CRPM/LSP 块**，这些写入被原厂引导继承，它按残留分频算出 `880 MHz`，
+再据此配 DDR 时序 → 挂死。**未证实**，判据见下方实验。
+
+含义（对 P0-C / P2 都重要）：
+
+1. 「复位能工作」只在**没有改动 CRPM/LSP**的前提下成立。
+2. 做过 NAND/SFC 访问之后，本阶段**不能再 `reset`**，必须断电。
+3. P2 的看门狗恢复、P0-D 的 NAND 读写，都要重新审视「复位后状态是否干净」。
+
+判定实验（每步一次上电，约 2 分钟）：
+
+- **A**：冷启动 → `loady`/`crc32`/`bootm` → 只 `bdinfo` → `reset` → 期望正常（复现 run 1）。
+- **B**：冷启动 → 同上，但 `reset` 前加 `mtd list` → 期望复现 880 MHz 卡死（证实 mtd 是
+  触发条件）。
+- **C**：`mtd list` 之后**不 reset，直接拔电** → 上电应正常（证明脏状态不持久，NAND
+  只读本身安全）。
+- 若 A 也挂：与 mtd 无关，是 warm reset 本身不稳（`mtd list` 只是运气），结论变成
+  「本阶段复位后不可靠，十轮循环必须全部断电」。
+
+修复方向（未定，P0-C 之后单独立项）：让 `sysreset` 走能复位 CRPM/LSP 的全片复位；
+或在本阶段退出前把 `SFC_CTRL` 恢复成继承值。短期靠「做过 NAND 就断电」兜底。
+
+### 复现（run 3，同镜像）
+
+`docs/TTL_UBOOT_SK-D840N_3.txt`：冷启动正常（`1000 MHz` → `DDR3 size 0x20000000`），
+跑完 `?` / `dm tree` / `bdinfo` / `sleep 10` / **`mtd list`** 后 `reset` →
+再次 `pll init, cpu freq=880 MHz` + `crpm init ok` 后卡死。
+
+累计：**带 `mtd` 2/2 卡死，不带 `mtd` 1/1 正常** → 确定是 `mtd`/SFC 访问与复位
+的交互，不是偶发、不是 TTL。
+
+### 寄存器证据（下一步实验，一次上电够）
+
+`mtd list` 期间被我们写过的寄存器（地址均来自 DTS）：
+
+- `0x10D0002C` = LSP0 syscon + 0x2c = `SFC_CTRL`（分频 `GENMASK(11,6)`、门控 bit0/bit1、
+  reset bit4、chipselect bit29）—— `drivers/clk/clk_zx279133.c:39-52`、`:60-73`
+- `0x10E10038` = TOPCRM + 0x38，bit16 —— `zx_clk_enable()` 里的 wclk 门控；
+  **TOPCRM 正是 PLL/时钟管理器**，00 与 880 的偏差最可疑就是这里
+- `0x10E10208` mask `0x10` —— WDT0 复位路由（`zx_wdt_probe()`）
+- `0x14F00034` —— LSP1 时钟门控 bit0/bit1（`ZX_WDT_CLK_CTRL`）
+
+实验：`mtd list` 前后各 `md.w` 这四个地址，比出哪一位变；再把变了的寄存器
+`mw.w` 写回原值后 `reset`。若正常启动，机制定案且有了变通方案
+（`sysreset` 在 arm WDT 前恢复这些寄存器，或干脆不写 TOPCRM bit16）。
+
+### 同一轮拿到的正面结果
+
+- 新镜像（含 `.env` 修复）：`447,376` B = `0x6D390`，CRC32 `0x751793ed`，
+  kernel 子镜像 `438,400` B，Data Start `0x840000f0`。比旧镜像小 112 B ——
+  正好是那个空名条目 `=# SPDX …` 的长度，与修复吻合。
+- 启动日志里 **`## Error: Environment import failed` 已消失**（问题 1 修复生效），
+  但仍只显示 `Loading Environment from nowhere... OK`；`printenv` 还没在本阶段跑过，
+  **12 变量 / ~310 B 尚未验收**。
+- `mtd list` 在**我们自己的阶段**里成功列出全部 15 个分区：block size `0x20000`、
+  min I/O `0x800`、OOB 128、ECC 8bit/512B step、flip threshold 6、总容量
+  `0x10000000`（256 MiB）。P0-D 的第一道门（第二阶段能否读 NAND）**已过**。
+
+
 ## 问题 5：约 400 MiB DRAM 被 lmb 标成 `no-overwrite`，P0-D 需先解决
 
 ```
@@ -297,6 +373,9 @@ ZWRT 阶段 DT 写 `psci { method = "smc"; }` + CPU 节点 `enable-method = "psc
 
 ## 待做
 
-- [ ] Step 4–7：`printenv` / `bdinfo` / `sleep 10` / `reset` / 十轮循环
-- [ ] 用 `LOGLEVEL=7` 的构建取问题 1 的确切变量名
+- [x] Step 4–6：`?` / `dm tree` / `bdinfo` / `sleep 10` / `mtd list`
+- [ ] `printenv`：确认 12 个变量、`Environment size` ~310 B（run 2 漏做）
+- [ ] 问题 6 的判定实验 A / B / C，定 `reset` 卡死是否由 NAND 访问引起
+- [ ] `setenv log_level 7` 后再 `reset` 一次，补问题 4 的日志证据
+- [ ] 十轮循环（**全部断电进入**，NAND 访问只放最后一轮）
 - [ ] 回填 `README.sk-d840n.md`、`ROADMAP.sk-d840n.md`
