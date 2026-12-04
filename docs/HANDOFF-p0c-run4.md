@@ -1,7 +1,7 @@
 # 交接：SK-D840N / ZX279133 第二阶段 U-Boot（run 4 已上板）
 
 写给下一个接手的 agent。读完这一份就够接活，不需要重读历史会话。
-**取代** [`docs/HANDOFF-p0c.md`](HANDOFF-p0c.md)（那份写于 run 3 之前，问题 6 的取证
+**取代** `docs/HANDOFF-p0c.md`（那份写于 run 3 之前，问题 6 的取证
 步骤和 `md.w` 用法都已作废，硬事实仍然有效）。
 
 最后更新：2026-12-04，run 4 已上板。**钩子修复已重建（run `47347624796`，commit
@@ -207,7 +207,7 @@ mw.w 0x14F00034 0x081b   → 卡死，再无输出
 ### 3.5 run 4：EL 已测，`EL1` + `PSCI v1.0 above us`
 
 镜像：run `47347624796`（commit `78d54858`）的 `zx279133-sk-d840n-debug`。
-**完整串口日志已存档：[`docs/p0c-run4.log`](p0c-run4.log)。**
+**完整串口日志已存档：`docs/p0c-run4.log`。**
 `## Required Kconfig` 三行均为 `=y`；`## RAM image identity` =
 `bytes 449624, hex 0x6dc58, crc32 0x9bf5ff9c`，上板两条都逐位对上了：
 `## Total Size = 0x0006dc58 = 449624 Bytes`、`crc32 for 84000000 ... 8406dc57 ==> 9bf5ff9c`。
