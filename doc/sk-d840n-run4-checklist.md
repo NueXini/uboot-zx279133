@@ -1,11 +1,16 @@
-# SK-D840N run 3 操作清单（TTL）
+# SK-D840N 上板操作清单（run 4+，TTL）
 
-**用途：** 一次上板把三件事一起做完——(1) 测量我们自己的异常级别并确认 PSCI 提供者
-是否还在（本次改动新增），(2) 用寄存器前后对比钉死「NAND 后 `reset` 卡在 880 MHz」
-（问题 6），(3) 补完 P0-C 的十轮循环。
+**用途：** 一次上板把两件剩下的事做完——(1) `reset` 路径取证，钉死「NAND 后 `reset`
+卡在 880 MHz」（问题 6），(2) 补完 P0-C 的十轮循环。
+
+> ✅ **run 4（2026-12-04）已完成本清单的前半部分**：三个 Kconfig 钩子生效、
+> 镜像身份（`0x6dc58`/`0x9bf5ff9c`）对上、**EL 已测为 `EL1` + `PSCI v1.0 above us`**。
+> 详见 [`docs/HANDOFF-p0c-run4.md` §3.5](../docs/HANDOFF-p0c-run4.md)。所以下面
+> Step 2.4 的 EL 判定表只用在于重跑时复查；本次剩下的只有 Step 2.6（复位路径，
+> 问题 4）、Step 3（寄存器对比，问题 6）与 Step 4（十轮循环）。
 
 **前提：** 镜像来自 `main` 上最新一次成功的 CI run 的 artifact `zx279133-sk-d840n-debug`
-（本次 run `47346007773`，commit `3e9faff2`）。本清单只用 debug 版；默认版留给 P0-D。
+（run 4 用的是 run `47347624796`，commit `78d54858`）。本清单只用 debug 版；默认版留给 P0-D。
 **不要**用 `psci-strategy` @ `3bc887ad` 的 artifact：那一版三个 Kconfig 钩子仍被裁掉，
 发进去只会原样复现 run 3 的「没有 EL 打印」。
 
@@ -14,7 +19,7 @@
 
 ---
 
-## run 3 已经确认的事（下次直接从这里起步）
+## run 3 / run 4 已经确认的事（下次直接从这里起步）
 
 1. **原厂 U-Boot 自带 PSCI，并在跳转到我们之前就装好了。** 日志（`docs/logs/TTL_ psci-strategy_2.txt`）
    在 `Starting kernel ...` 之后打印：
@@ -37,6 +42,13 @@
 4. `mtd list` 会把 `0x10D0002C` 的 bit 6 置 1（`0x001b` → `0x005b`），即 `GENMASK(11,6)`
    分频字段 0→1。这是 `zx_sfc_probe` 的确定副作用。
 5. **写 `0x14F00034`（LSP1 时钟门控）会当场失去控制台**，不要写。
+6. **（run 4）我们自己在 `EL1`，下面有 `PSCI v1.0`。** 横幅下三行依次是
+   `ZX279133: started at EL1` / `ZX279133: probing PSCI_VERSION via SMC` /
+   `ZX279133: PSCI v1.0 above us`。原厂不做 EL 切换（直接当 kernel 跳），所以
+   入口级别 = 原厂 kernel 入口级别 = EL1。三个 Kconfig 钩子已生效，双核白拿。
+7. **（run 4）横幅哈希不可信。** 实测 `U-Boot 2026.07-g78d54858b485`（13 字符、含 `o`），
+   与 commit `78d54858b485` 不符。镜像身份只用 `Total Size` + `crc32` 两道对；
+   代码版本用「有没有 `ZX279133:` 三行」判。待用 `version` 命令复核。
 
 ## Step 0：PC 侧准备（上电前做完）
 
@@ -47,8 +59,27 @@
    - `## Required Kconfig`：必须恰好三行 `=y`（`BOARD_INIT` / `BOARD_LATE_INIT` / `OF_BOARD_SETUP`）
    - `## RAM image identity`：给出 `bytes` / `hex` / `crc32`
 
-   把 `N`、`0x<长度>`、`0x<crc32>` 三个值抄在纸上。
-3. 若 report 里没有这两段（run `47346007773` 及更早是旧 workflow 生成的），手工补：
+   把 `N`、`0x<长度>`、`0x<crc32>` 三个值抄在纸上。**run 4 已核实（run `47347624796`，
+   commit `78d54858`，artifact zip 1,789,054 B）**：
+
+   ```
+   ## Required Kconfig
+   CONFIG_OF_BOARD_SETUP=y
+   CONFIG_BOARD_INIT=y
+   CONFIG_BOARD_LATE_INIT=y
+
+   ## RAM image identity
+   bytes 449624, hex 0x6dc58, crc32 0x9bf5ff9c
+   ```
+
+   上板三条命令直接抄（`Bytes transferred` 必须回 `449624`，`crc32` 必须回 `9bf5ff9c`）：
+
+   ```
+   loady 0x84000000
+   crc32 0x84000000 0x6dc58
+   bootm 0x84000000#conf@133
+   ```
+3. 若 report 里没有这两段（`3e9faff2` 及更早的 run 是旧 workflow 生成的），手工补：
 
    ```sh
    grep -E 'CONFIG_(BOARD_INIT|BOARD_LATE_INIT|OF_BOARD_SETUP)=' .config
@@ -134,18 +165,25 @@ bootm 0x84000000#conf@133
 - `NOTICE: reserving fdt memory region failed`
 - `Unable to update property /soc/bdinfo:vid_list, err=FDT_ERR_NOTFOUND`
 
-### 2.4 ★ 本次新增的两个观察点（最重要）
+### 2.4 ★ 两个观察点（run 4 已测，重跑时复查）
 
 出现 `CPU:   ZTE ZX279133 (vendor-initialized second stage)` 和 `SK-D840N> ` 之后，
-**先核横幅再测 EL**：必须是 `U-Boot 2026.07-g3e9faff2fdb9`（run 3 是 `g3bc887ad3798`）。
-hash 不对说明发的是旧 artifact，拔电重来，否则下面这些打印一行都不会出现。
+出现 `CPU:   ZTE ZX279133 (vendor-initialized second stage)` 和 `SK-D840N> ` 之后，
+**镜像身份用两道对，不要只看横幅哈希**：`## Total Size = 0x0006dc58 = 449624 Bytes`
++ `crc32 for 84000000 ... 8406dc57 ==> 9bf5ff9c`，两者都对上就是本次镜像。
+
+> ⚠️ **run 4 实测教训**：横幅打出来的是 `U-Boot 2026.07-g78d54858b485`（原样抄录，
+> 13 个字符且含非十六进制 `o`），既不是 `scripts/setlocalversion` 的 `-g` + 12 hex
+> 格式，也与 commit `78d54858b485` 不符，待 `version` 命令复核。**所以哈希不能当
+> 闸门**——按旧版清单你会把好镜像扔掉。真正的判据是下面这三行 `ZX279133:` 打出来：
+> `started at EL…` / `probing PSCI_VERSION via SMC` / `PSCI v… above us`。
 
 **然后往上看这几行并原样抄下**：
 
 | 打印 | 含义 | 后续 |
 | --- | --- | --- |
 | `ZX279133: started at EL3` 然后 `ZX279133: no EL3 monitor below, Linux gets one CPU` | 我们就是最高异常级，下面没有任何固件 | 单核 DT 已由 `ft_board_setup()` 自动完成；SMP 成为独立里程碑 |
-| `ZX279133: started at EL2` → `probing PSCI_VERSION via SMC` → `ZX279133: PSCI v1.0 above us` | 原厂 EL3 处理器还活着 | **最理想**：双核白拿，P0-D 可直进 ZWRT，SMP 不是阻塞项 |
+| `ZX279133: started at EL2` → `probing PSCI_VERSION via SMC` → `ZX279133: PSCI v1.0 above us` | 原厂 EL3 处理器还活着。**run 4 实测命中，首行是 `started at EL1`** | **最理想**：双核白拿，P0-D 可直进 ZWRT，SMP 不是阻塞项 |
 | `ZX279133: started at EL2` → `probing PSCI_VERSION via SMC` → `ZX279133: no PSCI above us, Linux gets one CPU` | 在 EL2 但下面没有处理器（SMC 被吞或返回 NOT_SUPPORTED） | 记录返回值，说明原厂向量已被打掉 |
 | `probing PSCI_VERSION via SMC` 之后出现 `"Synchronous Abort" handler, esr 0x…` | SMC 陷入同步异常（`arch/arm/lib/interrupts_64.c` 的 `do_sync`），没有可用的 PSCI | **这就是答案**：抄下 esr 和 EL 行，拔电；后面用默认版做实验 D |
 | `probing PSCI_VERSION via SMC` 之后**再无输出、也不重启** | 最坏情况：异常处理本身也没跑到 | **立即拔电**，记下最后一行，别重试 |
@@ -324,8 +362,8 @@ md.l 0x10E10000 0x20
 
 1. 若做过 Step 1.3：原厂控制台 `setenv bootdelay 0; saveenv` 恢复原值。
 2. 断电重启，确认能正常进原厂并启动原厂 Linux。
-3. 日志改名 `p0c-run3.log`，与 `build-report.txt`、CI run 编号、镜像 SHA256 一起
-   放进 `docs/`。
+3. 日志改名 `p0c-run4.log`，与 `build-report.txt`、CI run 编号、镜像 SHA256 一起
+   放进 `docs/`（run 4 的已存档为 [`docs/p0c-run4.log`](../docs/p0c-run4.log)）。
 
 ---
 
@@ -343,11 +381,11 @@ md.l 0x10E10000 0x20
 
 ## 回填清单
 
-- [ ] `ZX279133: started at EL…` 那一行（**本次唯一真正未知的信息**）
-- [ ] 其后 PSCI 判据行（`PSCI v… above us` / `no PSCI above us` / 无下文）
+- [x] `ZX279133: started at EL…` 那一行（run 4：**`EL1`**）
+- [x] 其后 PSCI 判据行（run 4：**`PSCI v1.0 above us`**）
 - [ ] `bdinfo` 的 `relocaddr`、`sp start`、`Top of RAM`
 - [ ] `sleep 10` 实测秒数
 - [ ] `reset` 打印的 `route …` 与实测延时（1 s 还是 2 s）
 - [ ] 实验 D 的寄存器前后两组值
 - [ ] 十轮结果（10/10 进控制台？）
-- [ ] `.config` 已在 artifact 内（本次 `include-hidden-files: true` 已确认）
+- [x] `.config` 已在 artifact 内（`include-hidden-files: true` 已确认）

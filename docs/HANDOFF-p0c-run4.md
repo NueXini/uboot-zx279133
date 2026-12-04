@@ -4,8 +4,8 @@
 **取代** [`docs/HANDOFF-p0c.md`](HANDOFF-p0c.md)（那份写于 run 3 之前，问题 6 的取证
 步骤和 `md.w` 用法都已作废，硬事实仍然有效）。
 
-最后更新：2026-12-04，run 4 起点。**钩子修复已重建（run `47346007773`，commit `3e9faff2`），
-run 4 要测的未知量只剩「我们自己在哪个 EL」。**
+最后更新：2026-12-04，run 4 已上板。**钩子修复已重建（run `47347624796`，commit
+`78d54858`），EL 已测：`EL1` + `PSCI v1.0 above us`（§3.5）。**
 
 ---
 
@@ -20,7 +20,9 @@ RAM 第二阶段能从 `0x84000000` 启动、给出 `SK-D840N>` 控制台、`mtd
    已带这些打印；闸门见 §5 Step 1。**
 2. 原厂 U-Boot 在跳进我们之前就已经把 PSCI 装好了（实测打印，见 §3.3）——
    **PSCI 策略从「单核 DT」翻成「PSCI 客户端」**，方向定了。
-3. 我们自己的 EL 仍然未知（因为第 1 条），这是 run 4 唯一真正要测的未知量。
+3. ~~我们自己的 EL 仍然未知~~ **run 4 已测：`EL1` + `PSCI v1.0 above us`**（§3.5），
+   双核在 RAM 链式路径下直接可用。run 4 剩下的未知量只有「`reset` 走哪条路」与
+   「NAND 访问后 `reset` 为何挂死」。
 
 ---
 
@@ -30,12 +32,12 @@ RAM 第二阶段能从 `0x84000000` 启动、给出 `SK-D840N>` 控制台、`mtd
 | --- | --- |
 | 仓库 | `E:/Project/OpenWrt/uboot-zx279133`（`uboot-an758x` 的 fork） |
 | 板卡 | 光猫 SK-D840N，SoC ZX279133，DDR3 512 MiB，SPI NAND 256 MiB |
-| 分支 / HEAD | `main`，`3e9faff2`（工作区干净） |
-| run 4 镜像 | CI run `47346007773`，artifact `zx279133-sk-d840n-debug`（zip 1,788,923 B） |
-| 提交 | 钩子修复 `13daa58c`、交接与清单 `3e9faff2`，均已推到 `origin/main` |
+| 分支 / HEAD | `main`，`78d54858`（工作区干净） |
+| run 4 镜像 | CI run `47347624796`，artifact `zx279133-sk-d840n-debug`（zip 1,789,054 B） |
+| 提交 | 钩子修复 `13daa58c`、交接与清单 `3e9faff2`、CI 闸门 `78d54858`，均已推到 `origin/main` |
 | **旧镜像，别用** | `psci-strategy` @ `3bc887ad`：三个 Kconfig 钩子仍被裁掉，就是 run 3 那个 |
 | 编译 | **一律 GitHub Actions**，不在本地编译，`.github/workflows/build.yml` |
-| 串口 | 115200 8N1 无流控，YMODEM 1K，448 KB 约 40–60 s |
+| 串口 | 115200 8N1 无流控，YMODEM 1K，449 KB 约 40–60 s |
 
 ### 构建产物
 
@@ -53,7 +55,8 @@ bash ./build-zx279133.sh out/<dir> <defconfig>
 只能靠 artifact 名区分，发错不报错但行为不同。
 
 **尺寸与 CRC32 一律从 artifact 里的 `build-report.txt` 读，不要抄文档里的数字**
-（run 3 用的是 448,328 B = `0x6D748` / CRC32 `0x9a32e274`，重建后必然变）。
+（run 4 实测 449,624 B = `0x6dc58` / CRC32 `0x9bf5ff9c`；run 3 是 448,328 B = `0x6D748` /
+`0x9a32e274`。重建后必然变）。
 
 ### 启动流程（每次上电手打）
 
@@ -61,7 +64,7 @@ bash ./build-zx279133.sh out/<dir> <defconfig>
 
 ```
 loady 0x84000000                        # 然后 YMODEM 发 .itb
-crc32 0x84000000 0x<报告里的长度>       # 必须与报告里的 crc32 一致
+crc32 0x84000000 0x6dc58                # 必须回 9bf5ff9c（run 4 实测）
 bootm 0x84000000#conf@133
 ```
 
@@ -73,9 +76,10 @@ bootm 0x84000000#conf@133
 厂商 `bootm` 把 kernel 搬到 `0x86000000`、fdt 搬到约 `0x9f6e9000`，
 `Starting kernel ...` 之后才是我们自己的 `SK-D840N>`。
 
-**横幅身份校验：** 新镜像必须打 `U-Boot 2026.07-g3e9faff2fdb9`（run 3 是
+**横幅身份校验：** 新镜像必须打 `U-Boot 2026.07-g78d54858b485`（run 3 是
 `g3bc887ad3798`）。hash 不对就是发错 artifact，拔电重来——旧镜像不会打 EL 行，
-测下去只会把 run 3 的结论再抄一遍。
+测下去只会把 run 3 的结论再抄一遍。hash 就是 `git rev-parse --short=12 <commit>`，
+换 run 时按 commit 现算，别信文档里的旧值。
 
 ### 运行期内存布局
 
@@ -200,6 +204,42 @@ mw.w 0x14F00034 0x081b   → 卡死，再无输出
 唯一有效的收获：**`0x10D0002C` 从 `0x001b` 变成 `0x005b`，即 bit 6 置 1**
 （`GENMASK(11,6)` 分频字段 0→1）。这是 `mtd list`（`zx_sfc_probe`）的确定副作用。
 
+### 3.5 run 4：EL 已测，`EL1` + `PSCI v1.0 above us`
+
+镜像：run `47347624796`（commit `78d54858`）的 `zx279133-sk-d840n-debug`。
+**完整串口日志已存档：[`docs/p0c-run4.log`](p0c-run4.log)。**
+`## Required Kconfig` 三行均为 `=y`；`## RAM image identity` =
+`bytes 449624, hex 0x6dc58, crc32 0x9bf5ff9c`，上板两条都逐位对上了：
+`## Total Size = 0x0006dc58 = 449624 Bytes`、`crc32 for 84000000 ... 8406dc57 ==> 9bf5ff9c`。
+
+原厂段再次确认 `el=3` 与 `init psci ok!!`（与 §3.3 一致），随后我们的横幅下面打出：
+
+```
+ZX279133: started at EL1
+ZX279133: probing PSCI_VERSION via SMC
+ZX279133: PSCI v1.0 above us
+```
+
+判读：
+
+1. **`EL1`，不是先前推演的 `EL2`。** 原厂把我们当 Linux kernel 直接跳进
+   `0x86000000` 的 ARM64 image header，跳转前不做任何 EL 切换，所以我们就在原厂
+   kernel 的入口级别起来。`arch/arm/lib/bootm.c` 的 `armv8_switch_to_el2()` 只在
+   我们**自己** bootm 别人时才走，且 `arch/arm/cpu/armv8/transition.S` 的 `switch_el`
+   在 EL1 直接 `br x4`，不会去写 EL2 寄存器。
+2. **`PSCI_VERSION` 经 SMC 返回 `0x00010000`**，原厂 EL3 处理器仍在服务 →
+   `zx_psci_unusable` 保持 false → `ft_board_setup()` 立即返回，`/psci` 与 `cpu@1`
+   原样交给 Linux。**双核白拿，SMP 不再是本阶段的里程碑。**
+3. EL1 也意味着 `CONFIG_ARMV8_PSCI`（需 EL3）在本阶段既不可用也不需要。
+
+三个 Kconfig 钩子已生效的直接证据：`ZX279133:` 三行全部打出（它们都在
+`board_late_init()` 里），且 `ft_board_setup` 出现在 bootm 路径上。
+
+**横幅哈希不可用作闸门：** 本次横幅实测为 `U-Boot 2026.07-g78d54858b485`（原样抄录，
+13 个字符且含非十六进制 `o`），与 `scripts/setlocalversion` 的 `-g` + 12 hex 格式
+不符，也与 commit `78d54858b485` 不符，**待用 `version` 命令复核**。所以镜像身份
+一律用 `Total Size` + `crc32` 两道对上，再用「有没有 `ZX279133:` 行」判断代码版本。
+
 ---
 
 ## 4. 未定案（这就是下一步）
@@ -247,31 +287,34 @@ DTS 的 `flash@0`（`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:144`）没写
 
 ## 5. 下一步该做什么（按顺序）
 
-### Step 1 —— 提交并重建（**已完成**，run 4 直接用 `47346007773`）
+### Step 1 —— 提交并重建（**已完成**，run 4 直接用 `47347624796`）
 
-1. ~~复查工作区~~：`13daa58c` + `3e9faff2` 已在 `main` 上，工作区干净。
-2. ~~提交推送~~：CI run `47346007773`（commit `3e9faff2`）成功，两个 artifact 都已生成。
-3. 核对 `.config` 里三个选项：现在由 CI 的 `Check required Kconfig` 步骤硬挡
-   （缺一个就 `::error::` 失败），并写进 `build-report.txt` 的 `## Required Kconfig` 段。
-   **注意 run `47346007773` 的 report 是旧 workflow 生成的，没有这一段**，那一版要手工核：
-   `grep -E 'CONFIG_(BOARD_INIT|BOARD_LATE_INIT|OF_BOARD_SETUP)=' .config`。
-4. `.itb` 的字节数 / `hex(len)` / CRC32 从 `## RAM image identity` 段抄；
-   同样只有新 workflow 才有，`47346007773` 用清单 Step 0.3 的 python 命令算。
+1. ~~复查工作区~~：`13daa58c` + `3e9faff2` + `78d54858` 已在 `main` 上，工作区干净。
+2. ~~提交推送~~：CI run `47347624796`（commit `78d54858`）成功，两个 artifact 都已生成。
+   **用它，不要用 `47346007773`**：`78d54858` 只改 workflow 与文档、代码零差异，
+   但只有它的 `build-report.txt` 带下面两段（`47346007773` 是旧 workflow 生成的，只能手算）。
+3. 三个 Kconfig 现在由 CI 的 `Check required Kconfig` 步骤硬挡（缺一个就 `::error::` 失败），
+   并写进 `build-report.txt` 的 `## Required Kconfig` 段。run 4 实测三行 `=y`：
+   `CONFIG_OF_BOARD_SETUP=y` / `CONFIG_BOARD_INIT=y` / `CONFIG_BOARD_LATE_INIT=y`。
+4. `.itb` 身份从 `## RAM image identity` 段抄，run 4 实测
+   `bytes 449624, hex 0x6dc58, crc32 0x9bf5ff9c`（≈439 KiB，YMODEM 约 40–60 s）。
 
 闸门共三道，任何一道都足以拦住 §3.2 那种静默失效：defconfig 显式三项、
 `board/zte/sk-d840n/sk-d840n.c:36-44` 的 `#error`、CI 的 grep 步骤。
 
 ### Step 2 —— run 4 上板（一次上电，按顺序做）
 
-完整命令在 `doc/sk-d840n-run3-checklist.md`（已按 run 3 的教训改过：`.w`→`.l`、
+完整命令在 `doc/sk-d840n-run4-checklist.md`（已按 run 3 的教训改过：`.w`→`.l`、
 删掉 LSP1 写入、补了 `"Synchronous Abort"` 判据行、新增「run 3 已经确认的事」章节）。
 要点：
 
-1. **启动后立刻看横幅下面有没有 `ZX279133: started at EL…`**。这是 run 4 的头号目标。
+1. **启动后立刻看横幅下面有没有 `ZX279133: started at EL…`**。这是 run 4 的头号目标，
+   **已测（2026-12-04）：`EL1` + `PSCI v1.0 above us`，见 §3.5**。判定表保留给后续重跑：
    - `EL3` + `no EL3 monitor below, Linux gets one CPU` → 我们就是最高级，与 §3.3 矛盾，
      需要重新解释原厂的 `init psci`（可能只装在某颗核的 SRAM 上而我们不在它下面）
-   - `EL2` + `probing PSCI_VERSION via SMC` + `PSCI v1.0 above us` → **最理想**，双核白拿
-   - `EL2` + `no PSCI above us` → SMC 被吞或返回 NOT_SUPPORTED，记返回值
+   - `EL1`/`EL2` + `probing PSCI_VERSION via SMC` + `PSCI v1.0 above us` → **最理想**，
+     双核白拿（**已实测命中**）
+   - `EL1`/`EL2` + `no PSCI above us` → SMC 被吞或返回 NOT_SUPPORTED，记返回值
    - `probing …` 之后出现 `"Synchronous Abort" handler, esr 0x…`
      （`arch/arm/lib/interrupts_64.c` 的 `do_sync`）→ **这就是答案**，抄下 esr 拔电
    - `probing …` 之后完全静默 → 拔电，别重试
@@ -312,13 +355,16 @@ reset
 
 ### Step 3 —— 把 PSCI 策略落到文档与配置
 
-§3.3 之后方向已经明确，但**要等 §5 Step 2 第 1 条的实测 EL 才能定稿**：
+§3.3 之后方向已经明确，**等 §5 Step 2 第 1 条的实测 EL 才能定稿** ——
+**已于 run 4 定稿（见 §3.5）**：
 
-- 若实测 `EL2` + `PSCI v1.0 above us`：`ft_board_setup()` 的剥离分支保持不触发
-  （`zx_psci_unusable` 由 `el < 3` 判为 false），`doc/sk-d840n-psci-strategy.md`
-  的「分路径矩阵」与 `ROADMAP.sk-d840n.md` 的 P0-D 前置条件都要改成「PSCI 客户端，双核可用」，
-  SMP 从「独立里程碑」降级为「直接可用」。
-- 若实测 `EL3`：策略回到单核 DT，且要重新解释 §3.3。
+- 实测为 `EL1` + `PSCI v1.0 above us`（先前推演的是 `EL2`，实测低一级，结论不变）：
+  `ft_board_setup()` 的剥离分支保持不触发（`zx_psci_unusable` 由 `el < 3` 判为 false），
+  `/psci` 与 `cpu@1` 原样交给 Linux。`doc/sk-d840n-psci-strategy.md` 的「分路径矩阵」、
+  `ROADMAP.sk-d840n.md` 的 P0-D 前置、`README.sk-d840n.md` 的 EL 说明**均已改完**，
+  SMP 已从「独立里程碑」降级为「直接可用」（仅 P2/P3 由 preloader 跳 EL3 时才需要）。
+- `EL1` 还意味着 `CONFIG_ARMV8_PSCI`（需 EL3）在本阶段既不可用也不需要。
+- 若后续重跑出现 `EL3`：策略回到单核 DT，且要重新解释 §3.3。
 
 ### Step 4 —— 十轮循环（P0-C 的验收项，问题 6 未修前只能每轮断电）
 
@@ -365,7 +411,7 @@ Step 2 的第 2 条（`?`/`dm tree`/`bdinfo`/`sleep`）只在首轮、第 5 轮�
 | `docs/HANDOFF-p0c-run4.md` | 本文件 |
 | `docs/HANDOFF-p0c.md` | 上一份交接（硬事实仍有效，取证步骤已作废） |
 | `docs/p0c-run1.md` | run 1–3 实测证据、问题 1–6、原厂启动链对照数据 |
-| `doc/sk-d840n-run3-checklist.md` | **run 4 照着敲的清单**（已按 run 3 修正） |
+| `doc/sk-d840n-run4-checklist.md` | **上板照着敲的清单**（已按 run 3 修正；run 4 已跑过前半） |
 | `doc/sk-d840n-psci-strategy.md` | PSCI 提供者取证（含 §3.3 实测行）、分路径矩阵、上板判据 |
 | `doc/sk-d840n-p0c-bringup.md` | 上板手册 Step 0–8、记录模板、作废判据 |
 | `doc/sk-d840n-p0b-build.md` | 构建记录、工具链版本、`.config` 核对 |
@@ -398,8 +444,8 @@ Step 2 的第 2 条（`?`/`dm tree`/`bdinfo`/`sleep`）只在首轮、第 5 轮�
 - [x] `.env` 根因定案并修复（`f8af33df`）
 - [x] 我们阶段能读 NAND：`mtd list` 完整列出 15 个分区（run 2–3）
 - [x] 原厂 PSCI 实测在跑（run 3，§3.3）
-- [ ] 三个 Kconfig 钩子真正生效（`build-report.txt` 的 `## Required Kconfig` 段三行 `=y`）
-- [ ] **`ZX279133: started at EL…` 打印出来**（run 4 头号目标）
+- [x] 三个 Kconfig 钩子真正生效（`build-report.txt` 的 `## Required Kconfig` 段三行 `=y`）
+- [x] **`ZX279133: started at EL…` 打印出来**（run 4：`EL1` + `PSCI v1.0 above us`）
 - [ ] 我们阶段 `printenv` = 12 变量 / ≈310 B
 - [ ] `reset` 路径有日志证据（问题 4，`setenv log_level 7` + `dm tree`）
 - [ ] NAND 访问后 `reset` 不再挂死（问题 6，**阻塞**）

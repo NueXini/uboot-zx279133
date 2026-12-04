@@ -14,8 +14,8 @@
 | --- | --- | --- |
 | P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](doc/sk-d840n-p0a-capture.md) |
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](doc/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
-| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常，详见 [首轮实测](docs/p0c-run1.md)；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案**：提供者是原厂 U-Boot 自身（EL3），本树默认不带 PSCI，板级启动时自证 EL 与 PSCI 版本，无 monitor 时自动把 Linux DT 降为单核，见 [PSCI 策略](doc/sk-d840n-psci-strategy.md) |
-| P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入 |
+| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常，详见 [首轮实测](docs/p0c-run1.md)；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](doc/sk-d840n-psci-strategy.md) |
+| P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入。PSCI 侧不再阻塞：run 4 实测 EL1 + `PSCI v1.0 above us`，`zxboot` 后 Linux 应仍双核，这是第一个观察点 |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 未开始 | 已确认原厂命令集无 `dhcp`，仅 `bootp`/`tftpboot` |
 | P2-A / P2-B / P3 | 未开始 | 原厂环境变量扇区位置未知，写 NAND 前必须查明 |
@@ -228,28 +228,31 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 已收尾：**定 PSCI 策略**（见 [PSCI 策略](doc/sk-d840n-psci-strategy.md)）。
 结论是 PSCI 提供者就是原厂 U-Boot 自身（原厂启动横幅里印的是 `el=3`，即它就在
 EL3），不是独立固件；全盘无 ATF/BL31，`SLAVECPU` 分支就在 boot 分区的 U-Boot 里。
-因此“复用厂商 PSCI”只在我们仍跑在 EL2、且原厂 EL3 处理器还在内存时成立，
-P2/P3 把原厂 U-Boot 换掉后提供者即消失。已落地：`board/zte/sk-d840n/sk-d840n.c`
+**run 4（2026-12-04）已实测定案**：我们自己被原厂当 kernel 跳到 `EL1`，
+`PSCI_VERSION` 经 SMC 返回 `PSCI v1.0 above us`，即原厂 EL3 处理器仍在服务，
+`/psci` 不剥、双核可用。因此“复用厂商 PSCI”在 RAM 链式路径上成立，
+P2/P3 把原厂 U-Boot 换掉后提供者即消失（那时我们由 preloader 跳，会是 EL3）。
+已落地：`board/zte/sk-d840n/sk-d840n.c`
 的 `board_late_init()` 自证 **我们自己的** EL 与 `PSCI_VERSION`，`ft_board_setup()`
 在无 monitor 时把 Linux DT 降为单核；本树继续不开 `ARMV8_PSCI`/`SYSRESET_PSCI`。
 
 剩三件，按顺序：
 
-1. run 3 复测（P0-C 十轮循环）：重组镜像（本次改动 + `.env` 注释修复 + WDT0
-   复位驱动），按 [上板运行手册](doc/sk-d840n-p0c-bringup.md) 用
+1. run 4 收尾（P0-C）：EL 已测，还剩 `reset` 路径取证（`setenv log_level 7` + `reset`）
+   与十轮冷启动循环；按 [上板清单](doc/sk-d840n-run4-checklist.md) 用
    `configs/zx279133_sk-d840n_debug_defconfig`（禁自动启动、`LOGLEVEL=6`）。
-   仍按 A→B→C 的顺序（`bdinfo` 与 `reset` 先跑）再展开十轮；**第一件事就是抄下
-   那行 `ZX279133: started at EL…` 及其后一行 PSCI 判据**，这是本次唯一新信息。
    `reset` 应打印路由信息、约 1–2 s 后掉电重启；若打印
    `watchdog never became ready` 则是 LSP1 `0x34` 的 gate 位号/极性不符，
    若打印 `did not reset the SoC` 则是复位路由 `0x10e10208` bit 4 未生效，
    两种情况都只需改 `drivers/sysreset/sysreset_ZX279133.c` 的常量。
 2. 建立 P1-A 的注入测试：`nanddev_isbad_checked()` 的失败传播，以及 `zxboot`
    头与 FIT 解析。目前 `test/` 对该接口零覆盖，而 CI 是唯一编译入口。
-3. SMP 里程碑（依赖第 1 项的 EL 判据）：从 `mtd1-boot.bin` 的 `SLAVECPU`
-   路径（字符串 @`0x8c67c`）反汇出 CPU1 释放寄存器，再启用 `ARMV8_PSCI` 并
-   实现 `psci_cpu_on_64()` / `psci_system_reset()`（后者复用 WDT0）。
+3. ~~SMP 里程碑（依赖 EL 判据）~~ **RAM 链式路径下已不需做**：双核由原厂 EL3
+   monitor 提供。只剩 P2/P3（由 preloader 直接跳我们、级别为 EL3）时才需要从
+   `mtd1-boot.bin` 的 `SLAVECPU` 路径（字符串 @`0x8c67c`）反汇出 CPU1 释放寄存器，
+   再启用 `ARMV8_PSCI` 并实现 `psci_cpu_on_64()` / `psci_system_reset()`（后者复用 WDT0）。
 
 三者之后才是 P0-D（`mtd list` + 与原厂 `crc32` 黄金值对照读 `kernel1`，再跑
-`zxboot`）。原厂 Linux 侧剩下的唯一未解项是 `[0x91000000,0x93000000)` 32 MiB 的
+`zxboot`，并验证 Linux 侧仍双核）。原厂 Linux 侧剩下的唯一未解项是
+`[0x91000000,0x93000000)` 32 MiB 的
 **用途**（两端都不用它，只是名字未明），不影响本阶段任何决策。

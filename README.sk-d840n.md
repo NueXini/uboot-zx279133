@@ -124,6 +124,18 @@ Image 头声明 `text_offset=0x06000000`（`TEXT_BASE − 0x80000000`）、
 也没有固件区。因此本 SoC **没有独立的 EL3 安全固件**，原厂 U-Boot 自身就是
 EL3 的 PSCI 提供者。
 
+**本树的实测（run 4，2026-12-04）**：RAM 第二阶段被原厂当 kernel 跳到 **EL1**
+（它不做 EL 切换），控制台原样三行：
+
+```
+ZX279133: started at EL1
+ZX279133: probing PSCI_VERSION via SMC
+ZX279133: PSCI v1.0 above us
+```
+
+即 `PSCI_VERSION` 经 SMC 返回 `0x00010000`，原厂 EL3 处理器仍在服务，`/psci`
+不剥、双核照旧。EL1 也意味着本阶段既不能（需 EL3）也不需要自带 PSCI。
+
 后果：
 
 - `SYSRESET_PSCI` 不可用——从 EL3 发 SMC 会落回我们自己的 EL3 向量表。已从板级
@@ -139,10 +151,11 @@ EL3 的 PSCI 提供者。
 
   - 提供者是原厂 U-Boot 本体，全盘没有独立的 ATF/BL31，所以把 boot 分区的原厂
     U-Boot 换掉后不能再指望有 monitor；`ARMV8_PSCI` 要等 CPU1 释放寄存器取证
-    完成后才启用。
+    完成后才启用。RAM 链式路径（我们由原厂 `bootm` 跳到 EL1）上这一项已经不再是
+    前置——双核由原厂 monitor 提供，实测可用。
   - 板级每次启动打印一行 `ZX279133: started at EL…`：EL3 表示下面没有 monitor，
     EL<3 则附带 `PSCI_VERSION` 的结果（即是否还有可用处理器）。这行是 PSCI 分支
-    的唯一判据。
+    的唯一判据。实测值为 `EL1` + `PSCI v1.0 above us`。
   - `ft_board_setup()` 在无可用 monitor 时自动把 Linux DT 降为单核：删 `/psci`、
     删 `/cpus/idle-states`、清每核 `enable-method`、`cpu@1` 置 `disabled`。
   - Linux 的 DT 来自内核槽 FIT 的 `fdt@133`，不是本树的 DTS；本树 DTS 里的
@@ -150,7 +163,7 @@ EL3 的 PSCI 提供者。
     probe 阶段发 SMC。
 
 入口遵循 ARM64 Linux 启动约定：DDR、UART 已工作，计数器频率有效，MMU 关闭，
-数据缓存已按交接协议清理，进入非安全 EL1/EL2。不编造 CNTFRQ。LMB 分配限制在
+数据缓存已按交接协议清理，进入非安全 EL1/EL2（实测原厂链式路径下是 **EL1**）。不编造 CNTFRQ。LMB 分配限制在
 低 128 MiB，避免通用 FIT 解压在未映射的高地址写入。
 Linux 的 512 MiB memory node 和 reserved-memory 由 Linux FIT 自身提供；
 本阶段向通用 FDT fixup 报告实际 512 MiB DDR。
