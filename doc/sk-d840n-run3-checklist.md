@@ -4,10 +4,12 @@
 是否还在（本次改动新增），(2) 用寄存器前后对比钉死「NAND 后 `reset` 卡在 880 MHz」
 （问题 6），(3) 补完 P0-C 的十轮循环。
 
-**前提：** 镜像来自 CI 分支 `psci-strategy` 的 artifact `zx279133-sk-d840n-debug`。
-本清单只用 debug 版；默认版留给 P0-D。
+**前提：** 镜像来自 `main` 上最新一次成功的 CI run 的 artifact `zx279133-sk-d840n-debug`
+（本次 run `47346007773`，commit `3e9faff2`）。本清单只用 debug 版；默认版留给 P0-D。
+**不要**用 `psci-strategy` @ `3bc887ad` 的 artifact：那一版三个 Kconfig 钩子仍被裁掉，
+发进去只会原样复现 run 3 的「没有 EL 打印」。
 
-> ⚠️ 全程唯一的写操作风险点是 Step 0.4 的 `saveenv`（只写 `bootdelay` 一个键）。
+> ⚠️ 全程唯一的写操作风险点是 Step 1.3 的 `saveenv`（只写 `bootdelay` 一个键）。
 > 除此之外不写 flash，断电即回原厂。
 
 ---
@@ -40,19 +42,25 @@
 
 1. Actions 页面下载 artifact `zx279133-sk-d840n-debug`，解压取出两个文件：
    - `u-boot-sk-d840n-ram.itb` ← 要发送的镜像
-   - `build-report.txt` ← 尺寸与 SHA256 的**唯一权威来源**
-2. 记下报告里 `## SHA256` 段和 `ls -l` 段的 `.itb` 字节数 `N`，再算十六进制和 CRC32：
+   - `build-report.txt` ← 尺寸、SHA256、`.itb` 长度与 CRC32、三个 Kconfig 的**唯一权威来源**
+2. 先核 report 里两段，任一段不对就别上板：
+   - `## Required Kconfig`：必须恰好三行 `=y`（`BOARD_INIT` / `BOARD_LATE_INIT` / `OF_BOARD_SETUP`）
+   - `## RAM image identity`：给出 `bytes` / `hex` / `crc32`
+
+   把 `N`、`0x<长度>`、`0x<crc32>` 三个值抄在纸上。
+3. 若 report 里没有这两段（run `47346007773` 及更早是旧 workflow 生成的），手工补：
 
    ```sh
+   grep -E 'CONFIG_(BOARD_INIT|BOARD_LATE_INIT|OF_BOARD_SETUP)=' .config
    python3 -c "import zlib,sys;d=open(sys.argv[1],'rb').read();print(len(d), hex(len(d)), hex(zlib.crc32(d)))" \
      u-boot-sk-d840n-ram.itb
    ```
 
-   把 `N`、`0x<长度>`、`0x<crc32>` 三个值抄在纸上（U-Boot 的 `crc32` 与 zlib 一致）。
-3. 终端设置：**115200 8N1、无流控、必须开日志落盘**（建议 `p0c-run3.log`）。
-4. 终端要支持 YMODEM 发送（SecureCRT: Transfer → Send Ymodem；Tera Term:
+   `grep` 必须出三行 `=y`；CRC32 与 U-Boot 的 `crc32` 一致（同一个 zlib 多项式）。
+4. 终端设置：**115200 8N1、无流控、必须开日志落盘**（建议 `p0c-run4.log`）。
+5. 终端要支持 YMODEM 发送（SecureCRT: Transfer → Send Ymodem；Tera Term:
    File → Transfer → YMODEM → Send；`picocom --send-cmd "sb -vv"`）。
-5. 手机秒表备好（Step 2 的 `sleep 10`、Step 5 的复位延时要用）。
+6. 手机秒表备好（Step 2 的 `sleep 10`、Step 5 的复位延时要用）。
 
 **不要**把 `.itb` 发到 `0x86000000`。`0x86000000` 是 FIT 里 kernel 的 `load`
 地址，`bootm` 自己会把镜像搬上去；下载地址用 `CONFIG_SYS_LOAD_ADDR = 0x84000000`。
@@ -129,7 +137,10 @@ bootm 0x84000000#conf@133
 ### 2.4 ★ 本次新增的两个观察点（最重要）
 
 出现 `CPU:   ZTE ZX279133 (vendor-initialized second stage)` 和 `SK-D840N> ` 之后，
-**先往上看这几行并原样抄下**：
+**先核横幅再测 EL**：必须是 `U-Boot 2026.07-g3e9faff2fdb9`（run 3 是 `g3bc887ad3798`）。
+hash 不对说明发的是旧 artifact，拔电重来，否则下面这些打印一行都不会出现。
+
+**然后往上看这几行并原样抄下**：
 
 | 打印 | 含义 | 后续 |
 | --- | --- | --- |

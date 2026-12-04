@@ -4,8 +4,8 @@
 **取代** [`docs/HANDOFF-p0c.md`](HANDOFF-p0c.md)（那份写于 run 3 之前，问题 6 的取证
 步骤和 `md.w` 用法都已作废，硬事实仍然有效）。
 
-最后更新：2026-12-04，run 3 结束。**阻塞点从「NAND 后 reset 挂死」变成
-「run 3 的镜像里我们的 PSCI 代码根本没被执行，已修但未重建」。**
+最后更新：2026-12-04，run 4 起点。**钩子修复已重建（run `47346007773`，commit `3e9faff2`），
+run 4 要测的未知量只剩「我们自己在哪个 EL」。**
 
 ---
 
@@ -16,7 +16,8 @@ RAM 第二阶段能从 `0x84000000` 启动、给出 `SK-D840N>` 控制台、`mtd
 
 1. 我们自己的 `board_init()` / `board_late_init()` / `ft_board_setup()` **一个都没跑**
    —— 两个 defconfig 缺 `CONFIG_BOARD_INIT` / `CONFIG_BOARD_LATE_INIT` /
-   `CONFIG_OF_BOARD_SETUP`，U-Boot 把这三个钩子整段裁掉了。**已修，待重建。**
+   `CONFIG_OF_BOARD_SETUP`，U-Boot 把这三个钩子整段裁掉了。**已修并重建，run 4 的镜像
+   已带这些打印；闸门见 §5 Step 1。**
 2. 原厂 U-Boot 在跳进我们之前就已经把 PSCI 装好了（实测打印，见 §3.3）——
    **PSCI 策略从「单核 DT」翻成「PSCI 客户端」**，方向定了。
 3. 我们自己的 EL 仍然未知（因为第 1 条），这是 run 4 唯一真正要测的未知量。
@@ -29,8 +30,10 @@ RAM 第二阶段能从 `0x84000000` 启动、给出 `SK-D840N>` 控制台、`mtd
 | --- | --- |
 | 仓库 | `E:/Project/OpenWrt/uboot-zx279133`（`uboot-an758x` 的 fork） |
 | 板卡 | 光猫 SK-D840N，SoC ZX279133，DDR3 512 MiB，SPI NAND 256 MiB |
-| 分支 / HEAD | `psci-strategy`，`3bc887ad` |
-| 未提交改动 | `board/zte/sk-d840n/sk-d840n.c`、两个 defconfig、`doc/sk-d840n-psci-strategy.md`（改）、`doc/sk-d840n-run3-checklist.md`（新） |
+| 分支 / HEAD | `main`，`3e9faff2`（工作区干净） |
+| run 4 镜像 | CI run `47346007773`，artifact `zx279133-sk-d840n-debug`（zip 1,788,923 B） |
+| 提交 | 钩子修复 `13daa58c`、交接与清单 `3e9faff2`，均已推到 `origin/main` |
+| **旧镜像，别用** | `psci-strategy` @ `3bc887ad`：三个 Kconfig 钩子仍被裁掉，就是 run 3 那个 |
 | 编译 | **一律 GitHub Actions**，不在本地编译，`.github/workflows/build.yml` |
 | 串口 | 115200 8N1 无流控，YMODEM 1K，448 KB 约 40–60 s |
 
@@ -69,6 +72,10 @@ bootm 0x84000000#conf@133
 
 厂商 `bootm` 把 kernel 搬到 `0x86000000`、fdt 搬到约 `0x9f6e9000`，
 `Starting kernel ...` 之后才是我们自己的 `SK-D840N>`。
+
+**横幅身份校验：** 新镜像必须打 `U-Boot 2026.07-g3e9faff2fdb9`（run 3 是
+`g3bc887ad3798`）。hash 不对就是发错 artifact，拔电重来——旧镜像不会打 EL 行，
+测下去只会把 run 3 的结论再抄一遍。
 
 ### 运行期内存布局
 
@@ -240,16 +247,19 @@ DTS 的 `flash@0`（`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:144`）没写
 
 ## 5. 下一步该做什么（按顺序）
 
-### Step 1 —— 提交并重建（**没有新镜像之前不要上板**）
+### Step 1 —— 提交并重建（**已完成**，run 4 直接用 `47346007773`）
 
-1. 复查工作区改动：`git -C E:/Project/OpenWrt/uboot-zx279133 status`，
-   应只有 §2 表格里那 5 个路径。
-2. 提交（**不自动提交，等用户确认**），推到 `psci-strategy`，等 CI。
-3. 从 artifact 取 `build-report.txt`，**确认 `.config` 里三个选项都是 `=y`**
-   （artifact 已带隐藏文件，`include-hidden-files: true`）。
-   顺便把 `.config` 里 `CONFIG_BOARD_LATE_INIT` 那三行抄进 `doc/sk-d840n-p0b-build.md`，
-   这是 §3.2 那个 bug 唯一可靠的回归证据。
-4. 记下 `.itb` 字节数、`hex(len)`、CRC32，填进 `doc/sk-d840n-run3-checklist.md` 的 Step 0。
+1. ~~复查工作区~~：`13daa58c` + `3e9faff2` 已在 `main` 上，工作区干净。
+2. ~~提交推送~~：CI run `47346007773`（commit `3e9faff2`）成功，两个 artifact 都已生成。
+3. 核对 `.config` 里三个选项：现在由 CI 的 `Check required Kconfig` 步骤硬挡
+   （缺一个就 `::error::` 失败），并写进 `build-report.txt` 的 `## Required Kconfig` 段。
+   **注意 run `47346007773` 的 report 是旧 workflow 生成的，没有这一段**，那一版要手工核：
+   `grep -E 'CONFIG_(BOARD_INIT|BOARD_LATE_INIT|OF_BOARD_SETUP)=' .config`。
+4. `.itb` 的字节数 / `hex(len)` / CRC32 从 `## RAM image identity` 段抄；
+   同样只有新 workflow 才有，`47346007773` 用清单 Step 0.3 的 python 命令算。
+
+闸门共三道，任何一道都足以拦住 §3.2 那种静默失效：defconfig 显式三项、
+`board/zte/sk-d840n/sk-d840n.c:36-44` 的 `#error`、CI 的 grep 步骤。
 
 ### Step 2 —— run 4 上板（一次上电，按顺序做）
 
@@ -388,7 +398,7 @@ Step 2 的第 2 条（`?`/`dm tree`/`bdinfo`/`sleep`）只在首轮、第 5 轮�
 - [x] `.env` 根因定案并修复（`f8af33df`）
 - [x] 我们阶段能读 NAND：`mtd list` 完整列出 15 个分区（run 2–3）
 - [x] 原厂 PSCI 实测在跑（run 3，§3.3）
-- [ ] 三个 Kconfig 钩子真正生效（`build-report.txt` 里 `.config` 三行 `=y`）
+- [ ] 三个 Kconfig 钩子真正生效（`build-report.txt` 的 `## Required Kconfig` 段三行 `=y`）
 - [ ] **`ZX279133: started at EL…` 打印出来**（run 4 头号目标）
 - [ ] 我们阶段 `printenv` = 12 变量 / ≈310 B
 - [ ] `reset` 路径有日志证据（问题 4，`setenv log_level 7` + `dm tree`）

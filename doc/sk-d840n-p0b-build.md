@@ -87,11 +87,30 @@ SHA256 `b4d57863…`。与 [RAM FIT 描述](../board/zte/sk-d840n/ram-boot.its) 
 余量 1,006,552 B（983.0 KiB），CI 未触发超预算告警；原厂 2 MiB boot 分区更宽裕。
 RAM 第二阶段本身不受该预算约束，这里只是把数字留档给 P2。
 
+## 板级钩子的 Kconfig 闸门
+
+`board_init()` / `board_late_init()` / `ft_board_setup()` 在 U-Boot 里都是可选项
+（`common/board_r.c`、`boot/image-fdt.c` 用 `CONFIG_IS_ENABLED()` 包住调用点）。
+未开启时编译链接全过、板子照常启动，PSCI 策略静默失效——P0-C run 3 就是这样白跑了一轮。
+
+三道闸门，任何一道都足以让问题暴露：
+
+1. `configs/zx279133_sk-d840n_defconfig:6-8` 与 `configs/zx279133_sk-d840n_debug_defconfig:16-18`
+   显式写 `CONFIG_BOARD_INIT=y`、`CONFIG_BOARD_LATE_INIT=y`、`CONFIG_OF_BOARD_SETUP=y`。
+2. `board/zte/sk-d840n/sk-d840n.c:36-44` 用 `#error` 挡住缺项的编译。
+3. CI 的 `Check required Kconfig` 步骤逐项 `grep -qx "$sym=y" .config`，缺项报 `::error::`
+   并失败；同一份 `.config` 的三行也写进 `build-report.txt` 的 `## Required Kconfig` 段。
+
+上板前的核对方式因此变成：读 `build-report.txt`，`## Required Kconfig` 段必须恰好三行 `=y`。
+
 ## 未闭合项
 
 - 运行期占用（重定位地址、malloc 16 MiB、初始栈实际位置）必须上板读取，转 P0-C。
-- `.config` 未出现在 artifact 内：`actions/upload-artifact@v7` 默认跳过隐藏文件。
-  已在该步骤加 `include-hidden-files: true`，待下一次 CI 运行确认。
+- ~~`.config` 未出现在 artifact 内~~：已加 `include-hidden-files: true`，run `47346007773`
+  的 artifact 已含 `.config`。
+- 本文的尺寸与哈希取自 `95a3e70c`。`13daa58c`（钩子修复）之后 `u-boot.bin` 与 `.itb`
+  必然变化，run 4 的权威值一律读那一轮的 `build-report.txt`，其中新增的
+  `## RAM image identity` 段直接给出 `.itb` 的字节数、`hex(len)` 与 CRC32。
 - 工具链版本：CI 已新增 “Record toolchain versions” 步骤，并把
   `gcc`/`ld` 的版本行写进 `build-report.txt` 的 `## Inputs` 段（同时记录
   `defconfig` 名）；首次应用后的 run 待回填。

@@ -45,6 +45,26 @@ jobs:
           JOBS: 4
         run: bash ./build-zx279133.sh out/${{ matrix.out }} ${{ matrix.defconfig }}
 
+      # board_init(), board_late_init() and ft_board_setup() are optional hooks:
+      # with their Kconfig symbol unset U-Boot still compiles, links and boots,
+      # and the whole PSCI policy silently does nothing. The #error gates in
+      # board/zte/sk-d840n/sk-d840n.c catch that at compile time; this step is
+      # the second gate, and the report below carries the evidence line.
+      - name: Check required Kconfig
+        run: |
+          set -euo pipefail
+          cd out/${{ matrix.out }}
+          missing=0
+          for sym in CONFIG_BOARD_INIT CONFIG_BOARD_LATE_INIT CONFIG_OF_BOARD_SETUP; do
+            if grep -qx "$sym=y" .config; then
+              echo "$sym=y"
+            else
+              echo "::error::$sym is not enabled in .config"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ]
+
       - name: Verify RAM image and FIT
         run: |
           set -euo pipefail
@@ -73,6 +93,13 @@ jobs:
             echo
             echo "## SHA256"
             sha256sum u-boot.bin u-boot.dtb u-boot-sk-d840n-ram.itb
+            echo
+            echo "## Required Kconfig"
+            grep -xE 'CONFIG_(BOARD_INIT|BOARD_LATE_INIT|OF_BOARD_SETUP)=y' .config
+            echo
+            echo "## RAM image identity"
+            echo "# YMODEM sends the .itb: bytes = length for crc32, hex = 0x<length>"
+            python3 -c 'import sys, zlib; d = open(sys.argv[1], "rb").read(); print("bytes %d, hex 0x%x, crc32 0x%08x" % (len(d), len(d), zlib.crc32(d)))' u-boot-sk-d840n-ram.itb
           } | tee build-report.txt
 
           # The vendor boot partition is 2 MiB; the flat installer slot that
