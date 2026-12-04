@@ -1,4 +1,4 @@
-# 交接：SK-D840N / ZX279133 第二阶段 U-Boot（run 4 起点）
+# 交接：SK-D840N / ZX279133 第二阶段 U-Boot（run 4 已上板）
 
 写给下一个接手的 agent。读完这一份就够接活，不需要重读历史会话。
 **取代** [`docs/HANDOFF-p0c.md`](HANDOFF-p0c.md)（那份写于 run 3 之前，问题 6 的取证
