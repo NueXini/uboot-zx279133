@@ -5,11 +5,17 @@
 #   BOOTCOMMAND    harmless echo, in case bootcmd is invoked by hand.
 #   LOGLEVEL=6     compile in dev_info, needed to see the sysreset
 #                  "route ..." line (drivers/sysreset/sysreset_zx279133.c).
+# BOARD_INIT, BOARD_LATE_INIT and OF_BOARD_SETUP are not a debug-only delta:
+# they are required for board_init(), board_late_init() and ft_board_setup() to
+# be called at all, and both configs carry them.
 CONFIG_ARM=y
 CONFIG_ARCH_ZX279133=y
 CONFIG_TARGET_SKYWORTH_SK_D840N=y
 CONFIG_POSITION_INDEPENDENT=y
 CONFIG_ARCH_CPU_INIT=y
+CONFIG_BOARD_INIT=y
+CONFIG_BOARD_LATE_INIT=y
+CONFIG_OF_BOARD_SETUP=y
 CONFIG_TEXT_BASE=0x86000000
 CONFIG_SYS_MALLOC_LEN=0x1000000
 CONFIG_SYS_MALLOC_F_LEN=0x4000

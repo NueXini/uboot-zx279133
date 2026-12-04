@@ -22,6 +22,27 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+/*
+ * All three hooks below are optional in U-Boot and are dropped from the init
+ * sequence / boot path when their Kconfig symbol is unset:
+ *   board_init()       common/board_r.c,  "#if CONFIG_IS_ENABLED(BOARD_INIT)"
+ *   board_late_init()  common/board_r.c,  "#if CONFIG_IS_ENABLED(BOARD_LATE_INIT)"
+ *   ft_board_setup()   boot/image-fdt.c,  "if (IS_ENABLED(CONFIG_OF_BOARD_SETUP))"
+ * With them unset this file still compiles and links, the board still boots,
+ * and the whole PSCI policy silently does nothing -- which is what the first
+ * RAM bring-up did: no exception level was reported and the Linux device tree
+ * kept a /psci node with no provider behind it. Fail the build instead.
+ */
+#if !IS_ENABLED(CONFIG_BOARD_INIT)
+#error "board_init() would never be called: set CONFIG_BOARD_INIT=y"
+#endif
+#if !IS_ENABLED(CONFIG_BOARD_LATE_INIT)
+#error "board_late_init() would never be called: set CONFIG_BOARD_LATE_INIT=y"
+#endif
+#if !IS_ENABLED(CONFIG_OF_BOARD_SETUP)
+#error "ft_board_setup() would never be called: set CONFIG_OF_BOARD_SETUP=y"
+#endif
+
 /* Set once in board_late_init(): no monitor below us, or it has no PSCI. */
 static bool zx_psci_unusable;
 
