@@ -148,7 +148,11 @@ bitflip threshold 6，总容量 `0x10000000`（256 MiB）。
 - `reset` 之后整链回升（`resetting ...` → `SPI NAND` → 原厂 `U-Boot 2021.01-svn308776`
   → `Linux 4.19.136+`，`SMP: Total of 2 processors activated`）——**但只在没碰 NAND 时**。
 - 原厂 PSCI 已在 EL3 工作，CPU1 已由其拉起（`SLAVECPU: Cpu = 00000001 online successfully
-  in psci!`）；我们保持单核 DT、Linux 侧 `method = "smc"` 复用。
+  in psci!`）。提供者就是原厂 U-Boot 本体，所以“复用”只在本条 RAM 链式路径上
+  成立（`bootm` 将我们降到 EL2，`VBAR_EL3` 仍指向原厂代码）；判据与分支见
+  [PSCI 策略](../doc/sk-d840n-psci-strategy.md)。注意：日志里的 `el=3` 是原厂横幅
+  自报的它自己，**我们的 EL 尚未测过**，run 3 的 `ZX279133: started at EL…` 是
+  第一次测量。
 - 我们阶段能读 NAND：`mtd list` 完整列出 15 个分区 —— P0-D 的第一道门已过。
 
 ---
@@ -284,6 +288,7 @@ sleep 10
 | `doc/sk-d840n-p0c-bringup.md` | 上板手册 Step 0–8、记录模板、作废判据 |
 | `doc/sk-d840n-p0b-build.md` | 构建记录、工具链版本、`.config` 核对 |
 | `doc/sk-d840n-p0a-capture.md` | 原厂固件现场（分区、启动链、PSCI） |
+| `doc/sk-d840n-psci-strategy.md` | PSCI 提供者取证、分路径矩阵、上板判据 |
 | `ROADMAP.sk-d840n.md` | P0–P3 路线与验收项 |
 | `README.sk-d840n.md` | 板级说明 |
 | `board/zte/sk-d840n/`（`sk-d840n.env`、`ram-boot.its`、`Makefile`） | 板级：环境变量、FIT、厂商 zxboot 命令 |

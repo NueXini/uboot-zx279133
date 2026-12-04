@@ -41,10 +41,12 @@
 		};
 	};
 
-	psci {
-		compatible = "arm,psci-0.2";
-		method = "smc";
-	};
+	/*
+	 * No psci node here on purpose. Linux never sees this file: zxboot boots the
+	 * kernel slot FIT, whose fdt@133 image carries the vendor PSCI description.
+	 * A stub node at this level would only let a future PSCI client driver bind
+	 * and issue SMC at probe time. See doc/sk-d840n-psci-strategy.md.
+	 */
 
 	/* IDs are local to this minimal U-Boot provider: 0=pclk, 1=wclk. */
 	lsp0: sfc-clock-controller {
