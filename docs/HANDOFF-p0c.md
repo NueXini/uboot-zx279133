@@ -1,5 +1,12 @@
 # 交接：SK-D840N / ZX279133 第二阶段 U-Boot（P0-C 进行中）
 
+> ⚠️ **已被 [`docs/HANDOFF-p0c-run4.md`](HANDOFF-p0c-run4.md) 取代**（2026-12-04，run 3 之后）。
+> 本文件的硬事实（环境、内存布局、分区表、问题 1/3/5）仍然有效，但 §4–§5 的
+> 取证步骤已作废：`md.w` / `mw.w` 是 16 位，写 `0x14F00034` 会失去控制台，
+> 而且 `board_init()` / `board_late_init()` / `ft_board_setup()` 当时因为缺
+> `CONFIG_BOARD_INIT` / `CONFIG_BOARD_LATE_INIT` / `CONFIG_OF_BOARD_SETUP` 而从未执行。
+> 接手请直接读 run4 那份。
+
 写给下一个接手的 agent。读完这一份就够接活，不需要重读历史会话。
 最后更新：P0-C Step 1–6 已过、`.env` 已修并推送、**卡在「NAND 访问后 `reset` 挂死」**。
 
