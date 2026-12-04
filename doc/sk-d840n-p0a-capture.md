@@ -78,9 +78,11 @@ CPU1: Booted secondary processor 0x0000000001 [0x410fd034]
 
 结论：**原厂 U-Boot 在 EL3 提供 PSCI，Linux 通过 SMC 把 CPU1 拉起来**（`0x410fd034`
 = Cortex-A53 r0p4）。`Trusted OS migration not required` 与「没有 BL31」相互印证。
-对本树的要求：要么启用 `ARMV8_PSCI` 并提供可用的 `psci_cpu_on`/`SYSTEM_RESET`，
-要么给 Linux 一份只保留 `cpu@0` 的设备树。前者是目标形态，后者是首测时的降级手段；
-`smp` 双核在硬件上确实可用，不是单核机器。
+
+两轮之后又用原厂备份把这句结论定到了字节级（见下方「第三轮」）：提供者不是任何
+独立安全固件，而是 boot 分区里那份 U-Boot 自身。因此“复用厂商 PSCI”只在原厂
+U-Boot 仍在内存的 RAM 链式路径上成立。策略与分支见
+[PSCI 策略](sk-d840n-psci-strategy.md)；`smp` 双核在硬件上确实可用，不是单核机器。
 
 #### 2. `[0x91000000,0x92ffffff)` 32 MiB 在 Linux 侧同样保留
 
@@ -146,3 +148,23 @@ bit 0/1，复位路由在 TOPCRM `0x10e10208` 的 bit 4（来源
 - 采集前记：批次/丝印、固件版本、NAND 型号（`cat /proc/mtd`、`dmesg | grep -i nand`）。
 - 不要用「应该可以」；每项只允许 **已确认 / 推测 / 未知**。
 - 不要把未脱敏的整机日志（MAC/SN/PON 凭据）提交进仓库。
+
+## 第三轮：PSCI 提供者的二进制归属（离线，用原厂备份）
+
+目的：第二轮只看了 dmesg，无法回答「EL3 上的 PSCI 是独立固件还是原厂 U-Boot」。
+用 `stock-backup/mtd0-whole.bin`（256 MiB）与 `mtd1-boot.bin`（2 MiB）静态取证。
+
+| 观察 | 值 |
+| --- | --- |
+| `boot` 分区头部 | `0x0`：`00 02 00 14` + 12 个零；`0x10`：`"133s"`；`0x14`：`00 a0 00 00` → 一级镜像长度 `0xa000` |
+| 一级 preloader | `0x0–0xa000`，尾部字符串 `secure uboot` @`0x9a56`；之后到 `0x20000` 全零填充 |
+| 二级镜像（原厂 U-Boot） | `0x20000` 起：包头 `0a 00 00 14`、`0x8` 处加载地址 `0x88000000`、`0x10`/`0x18` 处 `0xa52a8`（`u-boot.bin` 长度）、`0x20` 处 `0xb3d78`（含 dtb 的总长）；`0xc52a8` 处是 gzip 成员，原名 `u-boot.dtb`；内容到 `0x18a000` 左右结束 |
+| 原厂 U-Boot 字符串 | `U-Boot 20…` @`0x92918`（镜像内偏移 `0x72918`）、`print monitor, compiler and linker version`（`cmd/version.c` 文案）@`0x93eb7`、`psci-sysreset` @`0x999a35`、`arm,psci` @`0x999a43`、`System reset not supported on this platform` @`0x9999bb` |
+| 厂商自定义 PSCI | `init psci ok!!` @`0x9331b`、`SLAVECPU: Cpu = %08x online successfully in psci!` @`0x8c67c`（这两条不在本树源码里，属厂商私有代码） |
+| 独立安全固件 | 全盘搜 `NOTICE:  BL31`、`BL31: v`：**0 命中**（`arm-trusted-firmware` 只出现在 U-Boot 自己的 `boot/image.c` 字符串里） |
+
+结论：**没有独立 EL3 固件，PSCI 由 boot 分区里的原厂 U-Boot 在 EL3 上实现**
+（自带 `SLAVECPU` 的 CPU_ON 路径与 `sysreset_psci`）。这把第二轮的推断补成了
+可复核的事实，也决定了本树的策略：`ARMV8_PSCI` 的 CPU1 释放寄存器要从这段
+`SLAVECPU` 代码反推，而不是去别处找「厂商固件」。详见
+[PSCI 策略](sk-d840n-psci-strategy.md)。

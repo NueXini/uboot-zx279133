@@ -135,10 +135,19 @@ EL3 的 PSCI 提供者。
   PSCI v0.2 function IDs` / `Trusted OS migration not required`，
   `CPU1: Booted secondary processor 0x0000000001 [0x410fd034]`。所以原厂 U-Boot
   是在 EL3 上真正的 PSCI 提供者（`psci_cpu_on` 可用），双核不是单核假象。
-  后果：本 U-Boot 要么启用 `ARMV8_PSCI` 并实现 `psci_cpu_on`/`psci_system_reset`，
-  要么在给 Linux 的设备树里只保留 `cpu@0`（单核降级）——不能什么都不做就交 DT
-  给一个 PSCI 客户端。前者的 CPU1 释放机制（TOPCRM 侧的上电/释放寄存器）尚无
-  厂商源码，是后续要取证或反推的一项。
+  后果与已落地的处理（详见 [PSCI 策略](doc/sk-d840n-psci-strategy.md)）：
+
+  - 提供者是原厂 U-Boot 本体，全盘没有独立的 ATF/BL31，所以把 boot 分区的原厂
+    U-Boot 换掉后不能再指望有 monitor；`ARMV8_PSCI` 要等 CPU1 释放寄存器取证
+    完成后才启用。
+  - 板级每次启动打印一行 `ZX279133: started at EL…`：EL3 表示下面没有 monitor，
+    EL<3 则附带 `PSCI_VERSION` 的结果（即是否还有可用处理器）。这行是 PSCI 分支
+    的唯一判据。
+  - `ft_board_setup()` 在无可用 monitor 时自动把 Linux DT 降为单核：删 `/psci`、
+    删 `/cpus/idle-states`、清每核 `enable-method`、`cpu@1` 置 `disabled`。
+  - Linux 的 DT 来自内核槽 FIT 的 `fdt@133`，不是本树的 DTS；本树 DTS 里的
+    `psci` 节点已删除，避免以后引入 PSCI 客户端驱动时 bind 到一个空壳节点并在
+    probe 阶段发 SMC。
 
 入口遵循 ARM64 Linux 启动约定：DDR、UART 已工作，计数器频率有效，MMU 关闭，
 数据缓存已按交接协议清理，进入非安全 EL1/EL2。不编造 CNTFRQ。LMB 分配限制在

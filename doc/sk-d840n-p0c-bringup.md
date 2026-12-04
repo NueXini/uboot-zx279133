@@ -97,7 +97,9 @@ S1-BOOTDELAY
 
 ### Step 0 进原厂控制台（一次）
 
-1. 先把终端连好再上电，原厂 `bootdelay=1`，只有约 1 秒窗口——上电后连续敲键。
+1. 先把终端连好再上电。注意：**原厂 NAND env 里 `bootdelay=0`**（旧文写 `1` 是错的，
+   run 1 实测 `Hit any key to stop autoboot: 0` 立刻结束）——窗口是 0 秒，靠抢很不稳。
+   要稳定拿到控制台，先按 Step 7 的 `bootdelay 5` 方案处理。
 2. 打标记 `S0-CONSOLE`，然后：
 
 ```
@@ -242,10 +244,43 @@ reset
 
 每轮都要重新 `loady`（RAM 内容在重启后丢失），约 1 分钟，十轮 15–20 分钟。
 
-交替两种进入方式：
+**先解决“抢不到控制台”的问题（实测发现，必做）**
 
-- **冷启动**：拔掉电源 ≥ 10 s 再上电。
-- **继承重启**：从本阶段 `reset` 或原厂 `reset` 之后，重新进原厂控制台。
+run 1 证明：本阶段 `reset` 之后，原厂是 `Hit any key to stop autoboot: 0`，
+窗口 **0 秒**，板子直接进原厂 Linux（run 1 日志 `TTL_UBOOT_SK-D840N.txt` 第 422 行），
+回不到 `=>`。原厂 NAND env 里 `bootdelay` 实际就是 0（旧文写的“1 秒窗口”不成立）。
+后果：不重新上电就做不了第二轮；而上电也要抢 0 秒窗口。
+
+所以在第一轮进原厂控制台后做一次：
+
+```
+setenv bootdelay 5
+saveenv
+```
+
+这会把 `bootdelay=5` 写进原厂 NAND env 块（`0x1c0000` 附近），之后每次上电**和每次
+`reset`** 都有稳定的 5 秒窗口。可回退：`setenv bootdelay 0; saveenv`。
+
+- 为何可以写：原厂自己在每次启动的 bootcmd 里就执行 `Saving Environment to NAND`
+  （run 1 日志可见 `Erasing at 0x1c0000`），所以写这一块不是新增风险类别；
+  且只改 `bootdelay` 一个键。
+- 何以为安全必备：环境写坏时原厂会退回内置默认 env，而 `bootcmd` 是从 NAND 分区读
+  镜像；但真出问题也不致命——`zx279133-stock2ubi` + 已备份的固件可恢复。
+
+处理完之后，**十轮仍然要断电进入，不能靠 `reset`**（run 2 实测：
+`reset` 后原厂打印 `pll init, cpu freq=880 MHz`（冷启动是 1000 MHz），
+`crpm init ok` 之后卡死在 DDR 初始化，只能拔电。详见 `docs/p0c-run1.md` 问题 6）。
+
+因此每轮：
+
+1. 拔电 ≥ 10 s 再上电（有了 `bootdelay=5` 就能淡定地敲键）。
+2. `loady` / `crc32` / `bootm` 走到 `SK-D840N>`；
+3. 交互命令；
+4. **NAND 访问（`mtd list` / `mtd read`）只放在最后一轮**，做完直接拔电，不 `reset`。
+
+理由：`mtd` 会让 SFC 驱动改写 CRPM/LSP 块里的 `SFC_CTRL` 分频，而 WDT0 复位不复位
+这个块，脏状态被原厂引导继承 → 卡死。
+用 `reset` 只是为了验证复位路径本身（问题 4），单独做，不要跟 NAND 访问混在同一轮。
 
 每轮按 Step 1–3 走到提示符为止即可（Step 4–6 只需在首轮和末轮做）。
 建议首轮、第 5 轮、第 10 轮各做一次完整 Step 4–6。
