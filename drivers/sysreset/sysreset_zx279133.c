@@ -13,9 +13,11 @@
  * reset request, so a long vendor read can never be interrupted by it.
  */
 
+#include <clk.h>
 #include <command.h>
 #include <dm.h>
 #include <dm/device_compat.h>
+#include <dm/ofnode.h>
 #include <dm/read.h>
 #include <env.h>
 #include <errno.h>
@@ -31,12 +33,16 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/iopoll.h>
+#include <linux/libfdt.h>
 #include <linux/mtd/spinand.h>
 #include <linux/psci.h>
 #include <linux/string.h>
 
 /* drivers/mtd/nand/spi/core.c, selected by CONFIG_MTD_SPI_NAND. */
 extern U_BOOT_DRIVER(spinand);
+
+/* drivers/clk/clk_zx279133.c, the provider behind the SFC "pclk"/"wclk". */
+extern U_BOOT_DRIVER(zx279133_sfc_clk);
 
 /*
  * board/zte/sk-d840n/smc.S: a bare SMC with the four arguments already in
@@ -382,6 +388,744 @@ static int do_zx_psci(struct cmd_tbl *cmdtp, int flag, int argc,
 	return CMD_RET_SUCCESS;
 }
 
+/*
+ * The run 8 bisection.
+ *
+ * Runs 5 to 7 agree on the symptom and on nothing else: once this stage has
+ * talked to the SPI-NAND, the next reset comes back at 880 MHz, and it does so
+ * through WDT0, through a 0xff die reset and through PSCI SYSTEM_RESET alike,
+ * while a cold boot or a reset without `mtd list` comes back at 1000 MHz.
+ * What is left to find is which step leaves the state BL1 trips over, so these
+ * subcommands perform one step at a time and never call the spinand probe:
+ *
+ *   zx sfc clk on              the two gate writes and the wire clock divider
+ *   zx sfc bus                 everything zx_sfc_probe() does, no die traffic
+ *   zx nand readid             one 0x9f, nothing else
+ *   zx nand page <n>           one 0x13 and one cache read, nothing else
+ *   zx sfc save|diff|restore   the three register windows of session D
+ *
+ * The windows are reached through the clock provider's syscons and the SFC
+ * node's base address, so a snapshot can be taken before anything has probed
+ * the controller.  `restore` writes back only the registers that differ from
+ * the snapshot and never writes the SFC window: its trigger and FIFO registers
+ * are write-sensitive.
+ */
+#define ZX_LSP0_DWORDS		64	/* 0x10d00000 .. 0x10d000ff */
+#define ZX_SFC_DWORDS		256	/* 0x10d0f000 .. 0x10d0f3ff */
+#define ZX_TOPCRM_DWORDS	128	/* 0x10e10000 .. 0x10e101ff */
+#define ZX_SNAPSHOT_DWORDS \
+	(ZX_LSP0_DWORDS + ZX_SFC_DWORDS + ZX_TOPCRM_DWORDS)
+#define ZX_SFC_WIRE_HZ		50000000
+#define ZX_SFC_REG_CTRL		0x04
+#define ZX_SFC_REG_STATUS	0x2c
+#define ZX_LSP0_SFC_CTRL	0x2c
+#define ZX_NAND_PAGE_MAX	4096
+#define ZX_SFC_CTRL_START	BIT(0)
+
+struct zx_window {
+	const char *name;
+	struct regmap *map;	/* syscon windows */
+	void __iomem *base;	/* the SFC window */
+	u32 dwords;
+	bool writable;
+};
+
+static struct zx_window zx_windows[3];
+static u32 zx_snapshot[ZX_SNAPSHOT_DWORDS];
+static bool zx_snapshot_valid;
+
+static int zx_sfc_clk_dev(struct udevice **devp)
+{
+	return uclass_get_device_by_driver(UCLASS_CLK,
+					   DM_DRIVER_GET(zx279133_sfc_clk), devp);
+}
+
+static int zx_sfc_bus(struct udevice **busp)
+{
+	int ret;
+
+	ret = uclass_get_device_by_seq(UCLASS_SPI, 0, busp);
+	if (ret)
+		ret = uclass_first_device_err(UCLASS_SPI, busp);
+	if (ret)
+		printf("ZX279133: no SPI bus (%d)\n", ret);
+
+	return ret;
+}
+
+static void __iomem *zx_sfc_base(void)
+{
+	ofnode node = ofnode_by_compatible(ofnode_null(), "zte,zx279133-sfc");
+	fdt_addr_t addr;
+
+	if (!ofnode_valid(node))
+		return NULL;
+
+	addr = ofnode_get_addr(node);
+	if (addr == FDT_ADDR_T_NONE)
+		return NULL;
+
+	return (void __iomem *)(ulong)addr;
+}
+
+/* After every hand-driven transfer: the controller has to be idle again. */
+static void zx_sfc_report_ctrl(void)
+{
+	void __iomem *base = zx_sfc_base();
+	u32 ctrl, status;
+
+	if (!base)
+		return;
+
+	ctrl = readl(base + ZX_SFC_REG_CTRL);
+	status = readl(base + ZX_SFC_REG_STATUS);
+	printf("ZX279133: SFC CTRL %#08x (%s), status %#08x\n", ctrl,
+	       (ctrl & ZX_SFC_CTRL_START) ? "busy" : "idle", status);
+}
+
+static int zx_windows_setup(void)
+{
+	struct udevice *clkdev;
+	int ret;
+
+	ret = zx_sfc_clk_dev(&clkdev);
+	if (ret) {
+		printf("ZX279133: no SFC clock provider (%d)\n", ret);
+		return ret;
+	}
+
+	zx_windows[0].name = "lsp0";
+	zx_windows[0].map = syscon_regmap_lookup_by_phandle(clkdev, "zte,lsp0");
+	zx_windows[0].dwords = ZX_LSP0_DWORDS;
+	zx_windows[0].writable = true;
+
+	zx_windows[1].name = "sfc";
+	zx_windows[1].base = zx_sfc_base();
+	zx_windows[1].dwords = ZX_SFC_DWORDS;
+	zx_windows[1].writable = false;
+
+	zx_windows[2].name = "topcrm";
+	zx_windows[2].map = syscon_regmap_lookup_by_phandle(clkdev,
+							    "zte,topcrm");
+	zx_windows[2].dwords = ZX_TOPCRM_DWORDS;
+	zx_windows[2].writable = true;
+
+	if (IS_ERR(zx_windows[0].map) || IS_ERR(zx_windows[2].map) ||
+	    !zx_windows[1].base) {
+		printf("ZX279133: cannot reach the register windows\n");
+		return -ENOENT;
+	}
+
+	return 0;
+}
+
+static int zx_window_read(const struct zx_window *w, u32 off, u32 *val)
+{
+	if (w->map)
+		return regmap_read(w->map, off, val);
+
+	*val = readl(w->base + off);
+
+	return 0;
+}
+
+static int zx_window_write(const struct zx_window *w, u32 off, u32 val)
+{
+	if (!w->writable) {
+		printf("ZX279133: %s+%#04x is write-sensitive, not touched\n",
+		       w->name, off);
+		return -EPERM;
+	}
+
+	return regmap_write(w->map, off, val);
+}
+
+static int zx_windows_dump(void)
+{
+	unsigned int i, d;
+	u32 val;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(zx_windows); i++) {
+		const struct zx_window *w = &zx_windows[i];
+
+		for (d = 0; d < w->dwords; d++) {
+			ret = zx_window_read(w, d * 4, &val);
+			if (ret) {
+				printf("ZX279133: %s+%#04x unreadable (%d)\n",
+				       w->name, d * 4, ret);
+				return ret;
+			}
+
+			if (!(d % 4))
+				printf("ZX279133: %s+%04x:", w->name, d * 4);
+			printf(" %08x", val);
+			if ((d % 4) == 3)
+				printf("\n");
+		}
+
+		if (w->dwords % 4)
+			printf("\n");
+	}
+
+	return 0;
+}
+
+static int zx_windows_save(void)
+{
+	unsigned int i, d, n = 0;
+	u32 val;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(zx_windows); i++) {
+		const struct zx_window *w = &zx_windows[i];
+
+		for (d = 0; d < w->dwords; d++) {
+			ret = zx_window_read(w, d * 4, &val);
+			if (ret)
+				return ret;
+			zx_snapshot[n++] = val;
+		}
+	}
+
+	zx_snapshot_valid = true;
+	printf("ZX279133: snapshot saved, %u dwords\n", n);
+
+	return 0;
+}
+
+static int zx_windows_diff(void)
+{
+	unsigned int i, d, n = 0, changed = 0;
+	u32 val;
+	int ret;
+
+	if (!zx_snapshot_valid) {
+		printf("ZX279133: nothing saved, run `zx sfc save` first\n");
+		return -EINVAL;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(zx_windows); i++) {
+		const struct zx_window *w = &zx_windows[i];
+
+		for (d = 0; d < w->dwords; d++, n++) {
+			ret = zx_window_read(w, d * 4, &val);
+			if (ret)
+				return ret;
+			if (val == zx_snapshot[n])
+				continue;
+
+			printf("ZX279133: %s+%#04x: saved %08x, now %08x\n",
+			       w->name, d * 4, zx_snapshot[n], val);
+			changed++;
+		}
+	}
+
+	printf("ZX279133: %u of %u dwords differ from the snapshot\n",
+	       changed, n);
+
+	return 0;
+}
+
+static int zx_windows_restore(void)
+{
+	unsigned int i, d, n = 0, written = 0, skipped = 0;
+	u32 val, now;
+	int ret;
+
+	if (!zx_snapshot_valid) {
+		printf("ZX279133: nothing saved, run `zx sfc save` first\n");
+		return -EINVAL;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(zx_windows); i++) {
+		const struct zx_window *w = &zx_windows[i];
+
+		for (d = 0; d < w->dwords; d++, n++) {
+			ret = zx_window_read(w, d * 4, &val);
+			if (ret)
+				return ret;
+			if (val == zx_snapshot[n])
+				continue;
+
+			ret = zx_window_write(w, d * 4, zx_snapshot[n]);
+			if (ret) {
+				skipped++;
+				continue;
+			}
+
+			ret = zx_window_read(w, d * 4, &now);
+			if (ret)
+				return ret;
+
+			printf("ZX279133: %s+%#04x: %08x -> %08x (read back %08x)\n",
+			       w->name, d * 4, val, zx_snapshot[n], now);
+			written++;
+		}
+	}
+
+	printf("ZX279133: restore wrote %u registers, skipped %u\n",
+	       written, skipped);
+
+	return 0;
+}
+
+/* Rung A: what zx_sfc_probe() does to the clocks, and nothing else. */
+static int zx_sfc_clocks_on(void)
+{
+	struct udevice *clkdev;
+	struct regmap *lsp;
+	struct clk pclk = { 0 };
+	struct clk wclk = { 0 };
+	ofnode node;
+	u32 hz = ZX_SFC_WIRE_HZ;
+	u32 value;
+	ulong rate;
+	int ret;
+
+	ret = zx_sfc_clk_dev(&clkdev);
+	if (ret) {
+		printf("ZX279133: no SFC clock provider (%d)\n", ret);
+		return ret;
+	}
+
+	node = ofnode_by_compatible(ofnode_null(), "zte,zx279133-sfc");
+	if (ofnode_valid(node))
+		ofnode_read_u32(node, "spi-max-frequency", &hz);
+
+	pclk.dev = clkdev;
+	pclk.id = 0;
+	wclk.dev = clkdev;
+	wclk.id = 1;
+
+	ret = clk_enable(&pclk);
+	if (ret) {
+		printf("ZX279133: pclk gate failed (%d)\n", ret);
+		return ret;
+	}
+
+	ret = clk_enable(&wclk);
+	if (ret) {
+		printf("ZX279133: wclk gate failed (%d)\n", ret);
+		return ret;
+	}
+
+	rate = clk_set_rate(&wclk, hz);
+	if (IS_ERR_VALUE(rate)) {
+		printf("ZX279133: wire clock divider failed (%ld)\n",
+		       (long)rate);
+		return (long)rate;
+	}
+
+	printf("ZX279133: SFC gates open, wire clock %lu Hz\n", rate);
+
+	/* Gates, divider, controller reset and chip select all live here. */
+	lsp = syscon_regmap_lookup_by_phandle(clkdev, "zte,lsp0");
+	if (!IS_ERR(lsp) && !regmap_read(lsp, ZX_LSP0_SFC_CTRL, &value))
+		printf("ZX279133: lsp0+%#04x = %#08x\n", ZX_LSP0_SFC_CTRL,
+		       value);
+
+	return 0;
+}
+
+/* Rung A2: the whole controller probe, still without any die traffic. */
+static int zx_sfc_bus_probe(void)
+{
+	struct udevice *bus;
+	int ret;
+
+	ret = zx_sfc_bus(&bus);
+	if (ret)
+		return ret;
+
+	printf("ZX279133: SFC bus probed, no die traffic\n");
+
+	return 0;
+}
+
+/*
+ * spi_mem_exec_op() claims the bus through the child device, which needs the
+ * parent priv spi_child_pre_probe() would have filled in.  Fill it in by hand
+ * so the die can be talked to without probing the spinand driver: that probe
+ * is exactly the step these experiments are meant to leave out.
+ */
+/*
+ * Raw die access is off until the operator asks for it.  Every 'zx nand' op is
+ * die traffic, and the whole point of the ladder is to add one step at a time,
+ * so a stray command must never talk to the chip by accident.  The flag lives in
+ * .data, not in the environment, because the environment is not kept across a
+ * reset and the next session must start from the same state.
+ */
+static bool zx_nand_raw;
+
+static int zx_nand_slave(struct spi_slave *fake)
+{
+	struct dm_spi_slave_plat *plat;
+	struct spi_slave *real;
+	struct udevice *bus, *child;
+	int ret;
+
+	ret = zx_sfc_bus(&bus);
+	if (ret)
+		return ret;
+
+	ret = device_first_child_err(bus, &child);
+	if (ret) {
+		printf("ZX279133: no SPI-NAND child on the bus (%d)\n", ret);
+		return ret;
+	}
+
+	plat = dev_get_parent_plat(child);
+	real = dev_get_parent_priv(child);
+	if (!plat || !real) {
+		printf("ZX279133: SPI-NAND child has no parent data\n");
+		return -ENOENT;
+	}
+
+	/* The controller only drives chip select 0. */
+	if (spi_chip_select(child) != 0) {
+		printf("ZX279133: SPI-NAND child is not on chip select 0\n");
+		return -EINVAL;
+	}
+
+	real->dev = child;
+	real->max_hz = plat->max_hz;
+	real->mode = plat->mode;
+	real->wordlen = plat->wordlen;
+
+	memset(fake, 0, sizeof(*fake));
+	fake->dev = child;
+
+	printf("ZX279133: SFC bus probed, raw access at %u Hz\n",
+	       plat->max_hz);
+
+	return 0;
+}
+
+static int zx_nand_get_feature(struct spi_slave *slave, u8 reg, u8 *val)
+{
+	struct spi_mem_op op = SPINAND_GET_FEATURE_1S_1S_1S_OP(reg, val);
+
+	return spi_mem_exec_op(slave, &op);
+}
+
+static int zx_nand_set_feature(struct spi_slave *slave, u8 reg, u8 val)
+{
+	struct spi_mem_op op = SPINAND_SET_FEATURE_1S_1S_1S_OP(reg, &val);
+
+	return spi_mem_exec_op(slave, &op);
+}
+
+static int zx_nand_poll_status(struct spi_slave *slave, const char *what)
+{
+	unsigned int i;
+	u8 status = 0;
+	int ret;
+
+	for (i = 0; i < 100; i++) {
+		ret = zx_nand_get_feature(slave, REG_STATUS, &status);
+		if (ret) {
+			printf("ZX279133: %s status read failed (%d)\n",
+			       what, ret);
+			return ret;
+		}
+
+		if (!(status & STATUS_BUSY)) {
+			printf("ZX279133: %s done, status 0x%02x\n", what,
+			       status);
+			return 0;
+		}
+
+		mdelay(1);
+	}
+
+	printf("ZX279133: %s still busy, status 0x%02x\n", what, status);
+
+	return -ETIMEDOUT;
+}
+
+static int zx_nand_op_reset(struct spi_slave *slave)
+{
+	struct spi_mem_op op = SPINAND_RESET_1S_0_0_OP;
+	int ret;
+
+	ret = spi_mem_exec_op(slave, &op);
+	if (ret) {
+		printf("ZX279133: 0xff failed (%d)\n", ret);
+		return ret;
+	}
+
+	/* tRST is 500 us in the worst case, and the die ignores everything. */
+	mdelay(1);
+
+	return zx_nand_poll_status(slave, "0xff");
+}
+
+static int zx_nand_op_readid(struct spi_slave *slave, int mode)
+{
+	u8 id[SPINAND_MAX_ID_LEN];
+	unsigned int i;
+	int ret = 0;
+	int m;
+
+	if (mode > 2) {
+		printf("ZX279133: readid mode %d does not exist\n", mode);
+		return -EINVAL;
+	}
+
+	for (m = 0; m < 3; m++) {
+		if (mode >= 0 && mode != m)
+			continue;
+
+		memset(id, 0, sizeof(id));
+
+		if (m == 0) {
+			struct spi_mem_op op = SPINAND_READID_1S_1S_1S_OP(
+				0, 0, id, SPINAND_MAX_ID_LEN);
+
+			ret = spi_mem_exec_op(slave, &op);
+		} else if (m == 1) {
+			struct spi_mem_op op = SPINAND_READID_1S_1S_1S_OP(
+				1, 0, id, SPINAND_MAX_ID_LEN);
+
+			ret = spi_mem_exec_op(slave, &op);
+		} else {
+			struct spi_mem_op op = SPINAND_READID_1S_1S_1S_OP(
+				0, 1, id, SPINAND_MAX_ID_LEN);
+
+			ret = spi_mem_exec_op(slave, &op);
+		}
+
+		if (ret) {
+			printf("ZX279133: 0x9f mode %d failed (%d)\n", m, ret);
+			return ret;
+		}
+
+		printf("ZX279133: 0x9f mode %d:", m);
+		for (i = 0; i < SPINAND_MAX_ID_LEN; i++)
+			printf(" %02x", id[i]);
+		printf("\n");
+	}
+
+	return 0;
+}
+
+static int zx_nand_op_feat(struct spi_slave *slave, int reg)
+{
+	static const u8 regs[] = { REG_BLOCK_LOCK, REG_CFG, REG_STATUS };
+	unsigned int i;
+	u8 val;
+	int ret;
+
+	if (reg > 0xff) {
+		printf("ZX279133: feature register %#x does not exist\n", reg);
+		return -EINVAL;
+	}
+
+	if (reg >= 0) {
+		ret = zx_nand_get_feature(slave, reg, &val);
+		if (ret) {
+			printf("ZX279133: 0x0f %#x failed (%d)\n", reg, ret);
+			return ret;
+		}
+
+		printf("ZX279133: feature %#x = 0x%02x\n", reg, val);
+
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		ret = zx_nand_get_feature(slave, regs[i], &val);
+		if (ret) {
+			printf("ZX279133: 0x0f %#x failed (%d)\n", regs[i],
+			       ret);
+			return ret;
+		}
+
+		printf("ZX279133: feature %#x = 0x%02x\n", regs[i], val);
+	}
+
+	return 0;
+}
+
+static int zx_nand_op_setfeat(struct spi_slave *slave, u8 reg, u8 val)
+{
+	u8 now;
+	int ret;
+
+	ret = zx_nand_set_feature(slave, reg, val);
+	if (ret) {
+		printf("ZX279133: 0x1f %#x failed (%d)\n", reg, ret);
+		return ret;
+	}
+
+	ret = zx_nand_get_feature(slave, reg, &now);
+	if (ret) {
+		printf("ZX279133: 0x0f %#x failed (%d)\n", reg, ret);
+		return ret;
+	}
+
+	printf("ZX279133: feature %#x = 0x%02x (wrote 0x%02x)\n", reg, now,
+	       val);
+
+	return 0;
+}
+
+static int zx_nand_op_page(struct spi_slave *slave, u32 page, u32 len)
+{
+	static u8 buf[ZX_NAND_PAGE_MAX];
+	struct spi_mem_op op = SPINAND_PAGE_READ_1S_1S_0_OP(page);
+	unsigned int i;
+	int ret;
+
+	if (!len)
+		len = 2048;
+	if (len > ZX_NAND_PAGE_MAX)
+		len = ZX_NAND_PAGE_MAX;
+
+	ret = spi_mem_exec_op(slave, &op);
+	if (ret) {
+		printf("ZX279133: 0x13 page %u failed (%d)\n", page, ret);
+		return ret;
+	}
+
+	ret = zx_nand_poll_status(slave, "0x13");
+	if (ret)
+		return ret;
+
+	{
+		struct spi_mem_op rd = SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(
+			0, 1, buf, len, 0);
+
+		ret = spi_mem_exec_op(slave, &rd);
+	}
+
+	if (ret) {
+		printf("ZX279133: 0x03 cache read failed (%d)\n", ret);
+		return ret;
+	}
+
+	printf("ZX279133: page %u, %u bytes:", page, len);
+	for (i = 0; i < 32 && i < len; i++)
+		printf(" %02x", buf[i]);
+	printf("\n");
+
+	return 0;
+}
+
+/* Decimal by default, 0x or any a-f digit taken as hexadecimal. */
+static u32 zx_arg_u32(const char *s)
+{
+	if (strchr(s, 'x') || strchr(s, 'X') || strpbrk(s, "abcdefABCDEF"))
+		return hextoul(s, NULL);
+
+	return dectoul(s, NULL);
+}
+
+static int do_zx_nand(struct cmd_tbl *cmdtp, int flag, int argc,
+		      char *const argv[])
+{
+	const char *what = argc > 1 ? argv[1] : "";
+	struct spi_slave slave;
+	int ret;
+
+	if (!strcmp(what, "raw")) {
+		if (argc > 2) {
+			if (!strcmp(argv[2], "on"))
+				zx_nand_raw = true;
+			else if (!strcmp(argv[2], "off"))
+				zx_nand_raw = false;
+			else
+				return CMD_RET_USAGE;
+		}
+
+		printf("ZX279133: raw NAND access %s\n",
+		       zx_nand_raw ? "on" : "off");
+
+		return CMD_RET_SUCCESS;
+	}
+
+	if (strcmp(what, "reset") && strcmp(what, "readid") &&
+	    strcmp(what, "feat") && strcmp(what, "setfeat") &&
+	    strcmp(what, "page"))
+		return CMD_RET_USAGE;
+
+	if (!zx_nand_raw) {
+		printf("ZX279133: raw NAND access is off, run 'zx nand raw on' first\n");
+		return CMD_RET_FAILURE;
+	}
+
+	if (!strcmp(what, "setfeat") && argc < 4)
+		return CMD_RET_USAGE;
+	if (!strcmp(what, "page") && argc < 3)
+		return CMD_RET_USAGE;
+	if (!strcmp(what, "setfeat") &&
+	    (zx_arg_u32(argv[2]) > 0xff || zx_arg_u32(argv[3]) > 0xff)) {
+		printf("ZX279133: feature register and value must fit one byte\n");
+		return CMD_RET_USAGE;
+	}
+
+	ret = zx_nand_slave(&slave);
+	if (ret)
+		return CMD_RET_FAILURE;
+
+	if (!strcmp(what, "reset")) {
+		ret = zx_nand_op_reset(&slave);
+	} else if (!strcmp(what, "readid")) {
+		ret = zx_nand_op_readid(&slave,
+					argc > 2 ? (int)zx_arg_u32(argv[2]) : -1);
+	} else if (!strcmp(what, "feat")) {
+		ret = zx_nand_op_feat(&slave,
+				      argc > 2 ? (int)zx_arg_u32(argv[2]) : -1);
+	} else if (!strcmp(what, "setfeat")) {
+		ret = zx_nand_op_setfeat(&slave, (u8)zx_arg_u32(argv[2]),
+					 (u8)zx_arg_u32(argv[3]));
+	} else {
+		ret = zx_nand_op_page(&slave, zx_arg_u32(argv[2]),
+				      argc > 3 ? zx_arg_u32(argv[3]) : 0);
+	}
+
+	zx_sfc_report_ctrl();
+
+	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+}
+
+static int do_zx_sfc(struct cmd_tbl *cmdtp, int flag, int argc,
+		     char *const argv[])
+{
+	const char *what = argc > 1 ? argv[1] : "";
+	int ret;
+
+	if (!strcmp(what, "clk")) {
+		if (argc < 3 || strcmp(argv[2], "on"))
+			return CMD_RET_USAGE;
+
+		return zx_sfc_clocks_on() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+	}
+
+	if (!strcmp(what, "bus"))
+		return zx_sfc_bus_probe() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+
+	if (strcmp(what, "dump") && strcmp(what, "save") &&
+	    strcmp(what, "diff") && strcmp(what, "restore"))
+		return CMD_RET_USAGE;
+
+	ret = zx_windows_setup();
+	if (ret)
+		return CMD_RET_FAILURE;
+
+	if (!strcmp(what, "dump"))
+		ret = zx_windows_dump();
+	else if (!strcmp(what, "save"))
+		ret = zx_windows_save();
+	else if (!strcmp(what, "diff"))
+		ret = zx_windows_diff();
+	else
+		ret = zx_windows_restore();
+
+	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+}
+
 U_BOOT_LONGHELP(zx,
 	"nandfeat [show|save|restore|reset] - inspect or clean the SPI-NAND die\n"
 	"    show     print block lock (0xa0), config (0xb0), status (0xc0)\n"
@@ -389,11 +1133,28 @@ U_BOOT_LONGHELP(zx,
 	"    restore  write the remembered block lock and config back\n"
 	"    reset    send a soft reset (0xff) and print the registers again\n"
 	"psci - ask the monitor above us without resetting anything\n"
-	"    prints SMCCC_VERSION, PSCI_VERSION and both reset feature bits\n");
+	"    prints SMCCC_VERSION, PSCI_VERSION and both reset feature bits\n"
+	"sfc <clk on|bus|dump|save|diff|restore> - one SFC step at a time\n"
+	"    clk on   only the two clock gate writes and the wire divider\n"
+	"    bus      everything zx_sfc_probe() does, no die traffic\n"
+	"    dump     print the lsp0, sfc and topcrm windows\n"
+	"    save     snapshot the three windows, before anything has run\n"
+	"    diff     print the registers that differ from the snapshot\n"
+	"    restore  write the snapshot back, never the sfc window\n"
+	"nand <raw|reset|readid|feat|setfeat|page> - raw die commands, no probe\n"
+	"    raw on|off        arm raw access, off again after every reset\n"
+	"    reset             0xff\n"
+	"    readid [mode]     0x9f, mode 0..2, default all three\n"
+	"    feat [reg]        0x0f, default 0xa0, 0xb0 and 0xc0\n"
+	"    setfeat reg val   0x1f\n"
+	"    page n [len]      0x13 then 0x03, len defaults to 2048\n"
+	"    every op probes the SFC bus first, which is rung A and A2 by itself\n");
 
 U_BOOT_CMD_WITH_SUBCMDS(zx, "ZX279133 board commands", zx_help_text,
 			U_BOOT_SUBCMD_MKENT(nandfeat, 2, 0, do_zx_nandfeat),
-			U_BOOT_SUBCMD_MKENT(psci, 1, 0, do_zx_psci));
+			U_BOOT_SUBCMD_MKENT(psci, 1, 0, do_zx_psci),
+			U_BOOT_SUBCMD_MKENT(sfc, 3, 0, do_zx_sfc),
+			U_BOOT_SUBCMD_MKENT(nand, 4, 0, do_zx_nand));
 
 /*
  * Reset through the firmware above us, bypassing WDT0 entirely.
