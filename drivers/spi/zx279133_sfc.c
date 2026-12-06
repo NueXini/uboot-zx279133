@@ -116,7 +116,12 @@ static int zx_sfc_stop(struct zx_sfc *sfc)
  * Experiment only, defaults to zero: the manual register rungs are hundreds of
  * milliseconds apart because a human types them, while exec_op polls the FIFO
  * and releases the chip select within microseconds of the last clock.  These
- * two knobs reproduce that pacing without a rebuild per rung.
+ * knobs reproduce that pacing without a rebuild per rung.
+ *
+ * H5 rungs 1 and 2 showed that delaying either side alone does not help, so a
+ * third knob covers the one action H4a never reproduced: the per-op
+ * regmap_update_bits() on the SFC clock register (lsp0+0x2c, DT
+ * 'zte,spi-chipselect') that runs microseconds before TRIGGER=1.
  */
 static void zx_sfc_exp_delay(const char *name)
 {
@@ -246,12 +251,13 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 		zx_sfc_stop(sfc);
 		goto out;
 	}
-	if (sfc->chipselect_map) {
+	if (sfc->chipselect_map && !env_get_ulong("zx_skip_cs_map", 10, 0)) {
 		ret = regmap_update_bits(sfc->chipselect_map, sfc->chipselect_offset,
 					 sfc->chipselect_mask, 0);
 		if (ret)
 			goto out;
 	}
+	zx_sfc_exp_delay("zx_pre_desc_ms");
 
 	/* One command byte on one lane is encoded by zero, as in Linux. */
 	if (op->addr.nbytes) {
