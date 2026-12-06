@@ -155,3 +155,6 @@ __pycache__
 
 # Clang's compilation database file
 /compile_commands.json
+
+# 板子串口日志：含 CPU 唯一 ID / MAC 等硬件标识，不进公开仓库
+/docs/logs/

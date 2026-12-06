@@ -1,0 +1,4 @@
+=> loady 0x84000000
+   终端用 YMODEM 发送 artifact 里的 u-boot-sk-d840n-ram.itb（115200 8N1）
+=> crc32 0x84000000 0x70b78
+=> bootm 0x84000000#conf@133
