@@ -3,8 +3,11 @@
 #   BOOTDELAY=-1   autoboot disabled (common/autoboot.c: stored_bootdelay != -1),
 #                  so bootcmd never runs and zxboot never reads NAND.
 #   BOOTCOMMAND    harmless echo, in case bootcmd is invoked by hand.
-#   LOGLEVEL=6     compile in dev_info, needed to see the sysreset
-#                  "route ..." line (drivers/sysreset/sysreset_zx279133.c).
+#   LOGLEVEL=6     keeps debug output off the console.  The reset-route line
+#                  is printed with printf() on purpose: dev_info() is compiled
+#                  out at this level (include/dm/device_compat.h compares
+#                  against CONFIG_LOGLEVEL), so `setenv log_level 7` cannot
+#                  bring it back.  See drivers/sysreset/sysreset_zx279133.c.
 # BOARD_INIT, BOARD_LATE_INIT and OF_BOARD_SETUP are not a debug-only delta:
 # they are required for board_init(), board_late_init() and ft_board_setup() to
 # be called at all, and both configs carry them.
@@ -38,6 +41,11 @@ CONFIG_ENV_SOURCE_FILE="sk-d840n"
 CONFIG_ENV_IS_NOWHERE=y
 CONFIG_SYSRESET=y
 # CONFIG_SYSRESET_PSCI is not set
+# The reset path is chosen at runtime through the `reset_method` variable:
+#   wdt (default) | nand | psci   -- see drivers/sysreset/sysreset_zx279133.c
+# The psci value calls psci_sys_reset() directly; CONFIG_ARM_PSCI_FW is pulled
+# in by CONFIG_ARM_SMCCC, so the PSCI sysreset *driver* must stay off: it would
+# bind first and silently take `reset` away from the WDT0 driver.
 # CONFIG_NET is not set
 # CONFIG_EFI_LOADER is not set
 # CONFIG_OF_UPSTREAM is not set

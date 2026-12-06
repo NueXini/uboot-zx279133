@@ -16,8 +16,11 @@
 #include <dm.h>
 #include <dm/device_compat.h>
 #include <dm/read.h>
+#include <env.h>
 #include <errno.h>
 #include <regmap.h>
+#include <spi.h>
+#include <spi-mem.h>
 #include <sysreset.h>
 #include <syscon.h>
 #include <vsprintf.h>
@@ -26,6 +29,9 @@
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/iopoll.h>
+#include <linux/mtd/spinand.h>
+#include <linux/psci.h>
+#include <linux/string.h>
 
 #define ZX_WDT_CONFIG			0x04
 #define ZX_WDT_LOAD			0x08
@@ -138,8 +144,114 @@ static int zx_wdt_arm(struct udevice *dev, u32 ticks)
 	return 0;
 }
 
+/*
+ * Put the SPI-NAND die back into its power-on state.
+ *
+ * The die keeps a few settings across a watchdog reset: the block protection
+ * feature register, the continuous-read mode and the OTP mode.  Stock U-Boot
+ * resets without ever touching the chip, so the ROM stage always finds a die
+ * that has not been talked to since power-up; this stage instead hands it
+ * whatever mode the last `mtd` command selected.  A software reset (0xff) is
+ * the only command that clears all of them at once.
+ *
+ * Errors are reported but never abort a reset attempt: a chip that cannot be
+ * reached must not keep the SoC running.
+ */
+static void zx_nand_soft_reset(struct udevice *dev)
+{
+	struct spi_mem_op op = SPINAND_RESET_1S_0_0_OP;
+	struct spi_slave *slave;
+	struct udevice *flash;
+	int ret;
+
+	ret = uclass_first_device_err(UCLASS_SPI_FLASH, &flash);
+	if (ret) {
+		printf("ZX279133: no SPI-NAND device to reset (%d)\n", ret);
+		return;
+	}
+
+	slave = dev_get_parent_priv(flash);
+	if (!slave) {
+		printf("ZX279133: SPI-NAND device has no SPI slave\n");
+		return;
+	}
+
+	ret = spi_mem_exec_op(slave, &op);
+	if (ret) {
+		printf("ZX279133: SPI-NAND soft reset failed (%d)\n", ret);
+		return;
+	}
+
+	/* tRST is 500 us in the worst case, and the die ignores everything. */
+	mdelay(1);
+
+	printf("ZX279133: SPI-NAND soft reset sent\n");
+}
+
+/*
+ * Reset through the firmware above us, bypassing WDT0 entirely.
+ *
+ * This separates "the watchdog reset leaves something behind" from "the SoC
+ * needs a firmware-level reset": if PSCI brings the board back at 1000 MHz,
+ * the fault is in what WDT0 does not reset, not in what this stage touched.
+ * psci_sys_reset() does not return unless the call failed.
+ */
+static int zx_psci_reset(enum sysreset_t type)
+{
+#if IS_ENABLED(CONFIG_ARM_PSCI_FW)
+	printf("ZX279133: reset through PSCI\n");
+	psci_sys_reset(type);
+	printf("ZX279133: PSCI reset returned without resetting\n");
+#else
+	printf("ZX279133: PSCI reset unavailable, CONFIG_ARM_PSCI_FW is off\n");
+#endif
+
+	return -ENOSYS;
+}
+
+enum zx_reset_method {
+	ZX_RESET_WDT,
+	ZX_RESET_NAND,
+	ZX_RESET_PSCI,
+};
+
+static const char *const zx_reset_method_names[] = {
+	[ZX_RESET_WDT] = "wdt",
+	[ZX_RESET_NAND] = "nand",
+	[ZX_RESET_PSCI] = "psci",
+};
+
+/*
+ * reset_method picks the reset path at runtime so that a single build can run
+ * the whole experiment matrix:
+ *
+ *   wdt   (default) the vendor path: WDT0 expires and resets the SoC
+ *   nand  the same, after putting the SPI-NAND die back to power-on state
+ *   psci  ask the firmware above us, never arming WDT0
+ *
+ * Nothing here changes the default, so a board without the variable set keeps
+ * behaving exactly as before.
+ */
+static enum zx_reset_method zx_reset_method(void)
+{
+	const char *name = env_get("reset_method");
+	unsigned int i;
+
+	if (!name)
+		return ZX_RESET_WDT;
+
+	for (i = 0; i < ARRAY_SIZE(zx_reset_method_names); i++)
+		if (!strcmp(name, zx_reset_method_names[i]))
+			return i;
+
+	printf("ZX279133: unknown reset_method \"%s\", using wdt\n", name);
+
+	return ZX_RESET_WDT;
+}
+
 static int zx_wdt_request(struct udevice *dev, enum sysreset_t type)
 {
+	enum zx_reset_method method;
 	int ret;
 
 	/*
@@ -149,6 +261,17 @@ static int zx_wdt_request(struct udevice *dev, enum sysreset_t type)
 	 */
 	if (type != SYSRESET_COLD && type != SYSRESET_WARM)
 		return -EPROTONOSUPPORT;
+
+	method = zx_reset_method();
+
+	if (method == ZX_RESET_PSCI)
+		return zx_psci_reset(type);
+
+	printf("ZX279133: reset through WDT0 (%s)\n",
+	       zx_reset_method_names[method]);
+
+	if (method == ZX_RESET_NAND)
+		zx_nand_soft_reset(dev);
 
 	ret = zx_wdt_arm(dev, ZX_WDT_RESET_TICKS);
 	if (ret)
