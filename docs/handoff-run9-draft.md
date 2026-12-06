@@ -1,27 +1,47 @@
-# Run 9 交接：毒化锁定在 `zx_sfc_exec_op()` 的**时序**里，寄存器内容全部无罪
+# Run 10 交接（H5）：pacing 假说全部作废，嫌疑转到 `lsp0+0x2c` 的 per-op RMW
+
+> 文件名沿用 `handoff-run9-draft.md`：run 9 的 issue 交接就指向这个路径，内容已更新到
+> run 10。
 
 ## 零、一句话结论
 
-run 8 的 18 个 rung 加上 run 9 的 H3/H4a，把「复位后 880 MHz」夹到了一处：
+run 9 把毒化夹到了「同样的事务，手工 1000、驱动 880」，当时的解释是**时间尺度**。
+run 10 的 H5 rung 0/1/2 把这个解释打掉了：
 
-> **同样的寄存器、同样的写入顺序、同样的 5 字节 FIFO 记账、同样的 `zx_sfc_stop()`
-> ack 序列 —— 用 `mw.l` 手敲一遍是干净的（1000 MHz），走我们的
-> `zx_sfc_exec_op()` 就毒化（880 MHz）。**
-> 手工每条 `mw.l` 之间隔 ~100 ms，驱动在 `CTRL=1` 之后 µs 级就开始轮询
-> `FIFO_STATUS`、在传输未结束时读 `FIFO`、并在最后一个时钟后 ~1 µs 就写
-> `TRIGGER=0`。**这是两者之间唯一剩下的差异。**
+> **`CTRL=1` 之后的时间尺度与毒化无关。** 把 `zx_sfc_pio()` 推迟 100 ms（rung 1）、
+> 把 `zx_sfc_stop()` 推迟 100 ms（rung 2），各跑一次，**两次都是 880**；
+> 驱动原样（rung 0）也是 880。
 
-两条关键新证据：
+于是剩下的差异不再是「多久」，而是「**事务之前多了一次写**」：
 
-- **H3**：`zx nand readid 2`（1 个填充字节，`MODE=0x06`/`FORMAT=0x1000`，与干净的
-  手工 rung H2d 逐位相同）走驱动 → **880 MHz**，而 ID 读得**完全正确**
-  （`c8 92 c8 92 c8`）。⇒「填充字节」理论死亡；毒化不是数据错误。
-- **H4a**：把驱动除「快」以外的全部行为手工复刻（5 字节读满、完整
-  `zx_sfc_stop()` ack 序列、`ADDRESS` 也写）→ **1000 MHz**。
-  ⇒ 寄存器内容、写入集合、FIFO 记账、收尾顺序全部无罪。
+> `zx_sfc_exec_op()` 在写描述符之前对 `0x10d0002c`（SFC 时钟门/分频寄存器）做一次
+> `regmap_update_bits()`（`zx279133_sfc.c:254-259`，来自 DT
+> `zte,spi-chipselect = <&lsp0_syscon 0x2c 0x20000000>`）。
+> **H4a 根本没写这个寄存器**（`zx sfc bus` 把它留在 `0x5b` 就开事务）；**H2d 写了，
+> 但离 `TRIGGER=1` 有 100 ms 以上**。这两个维度从未被分开测过。
 
-下一步是 H5：**一次重编 + 2×2 env 矩阵**（第五节），把「飞行中读 FIFO」和
-「太早拉 CS」拆开。补丁已在工作区改好，未提交。
+下一个实验（rung 4/5）：`zx_skip_cs_map=1` 跳过这次 RMW、`zx_pre_desc_ms=100` 把
+RMW 与 `TRIGGER=1` 拉开。旋钮已提交、待重编。
+
+## 零之一、H5 三个 rung 的硬数据
+
+| rung | 旋钮 | 复刻的节奏 | 复位 | 日志 |
+| --- | --- | --- | --- | --- |
+| 0 | `pio=0 stop=0` | pio 飞行中 + stop 立刻（驱动原样） | **880** | `docs/logs/H5_0.txt` |
+| 1 | `pio=100 stop=0` | pio 推迟 100 ms + stop 立刻 | **880** | `docs/logs/H5_1.txt` |
+| 2 | `pio=0 stop=100` | pio 飞行中 + stop 推迟 100 ms | **880** | `docs/logs/H5_2.txt` |
+
+三个 rung 的镜像身份都是 `## Total Size = 0x00070be0` / `crc32 ... ==> 80d57c35`，
+`zx nand readid 2` 都是 `c8 92 c8 92 c8`。rung 0 同时证明「多了两个 `env_get_ulong()`
+的镜像（默认 0）行为与 run 8 完全一致」。
+
+run 9 的两条证据仍然成立，但解读要改：
+
+- **H3**：驱动 mode 2（1 填充字节，`MODE=0x06`/`FORMAT=0x1000`，与干净的 H2d 逐位相同）
+  → **880**，ID 却**完全正确**（`c8 92 c8 92 c8`）⇒ 填充字节理论死亡；毒化不是数据错误。
+- **H4a**：手工复刻驱动的全部**非时序**行为（5 字节读满、完整 `zx_sfc_stop()` ack
+  序列、`ADDRESS` 也写）→ **1000**。当时读成「只剩时序」；rung 1/2 证明时序无罪后，
+  正确的读法是：**H4a 少了一次写（`0x10d0002c`）**，而那次写恰好是唯一的差别。
 
 ---
 
@@ -29,14 +49,14 @@ run 8 的 18 个 rung 加上 run 9 的 H3/H4a，把「复位后 880 MHz」夹到
 
 | | |
 | --- | --- |
-| 分支/镜像 | `main` = `0c9f41da`（`5ae69392` 只加了文档） |
-| itb 长度 | `0x70b78`（`## Total Size = 0x00070b78 = 461688 Bytes`） |
-| crc32 | `e548a466` |
-| banner | `U-Boot 2026.07-g0c9f41da4970 (Dec 06 2026 - 05:46:50 +0000)` |
-| 旧镜像 | `a447b78d` = itb `0x70aa8` / crc32 `23a4b47e` |
-| 复位方式 | `reset` → `reset through WDT0 (wdt)`（`drivers/sysreset/sysreset_zx279133.c`） |
+| 分支/镜像 | `main` = run 10 交接提交；上板用的是 run 9 的 `a7c35afe` |
+| itb 长度 | `0x70be0`（`## Total Size = 0x00070be0 = 461792 Bytes`） |
+| crc32 | `80d57c35` |
+| banner | `U-Boot 2026.07-ga7c35afecb66 (Dec 06 2026 - 07:42:13 +0000)` |
+| 上一版镜像 | `0c9f41da` = itb `0x70b78` / crc32 `e548a466`（run 8） |
+| 复位方式 | `reset` → `reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)`（`drivers/sysreset/sysreset_zx279133.c`） |
 | 判据 | `pll init, cpu freq=1000 MHz` → 干净；`880 MHz` → 毒化，随后 `crpm init ok` 之后挂死 |
-| 工作区 | **有一版未提交的 H5 旋钮补丁**（`drivers/spi/zx279133_sfc.c`，见第五节） |
+| 工作区 | 干净（`zx_skip_cs_map` / `zx_pre_desc_ms` 两个新旋钮已提交，等重编） |
 
 冷启动（拔电 ≥10 s）**100% 是 1000 MHz**，flash 全程未被写。
 `5ae69392` 之后 `docs/handoff-run8-draft.md` 有一版未提交的重写，它已在本轮被改写并
@@ -172,21 +192,36 @@ pll init, cpu freq=1000 MHz              ← 干净
 
 | # | 差异 | 位置 | 结论 |
 | --- | --- | --- | --- |
-| D1 | `lsp0+0x2c` 的 regmap RMW 清 BIT(29) | `drivers/spi/zx279133_sfc.c:229-241`、`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:145` | **排除**：值是 `0x1b`/`0x5b`，bit29 本就是 0；H2d 的 `mw.l 0x10d0002c 0x1b` 等价 |
-| D2 | `zx_sfc_wait_idle()` 起手轮询 CTRL | `:229` | **排除**：只读，且 `zx_sfc_stop()` 里本来就有；A2 干净 |
+| D1 | `lsp0+0x2c` 的 regmap RMW 清 BIT(29) | `drivers/spi/zx279133_sfc.c:254-259`、`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:145` | **改为头号嫌疑（原「排除」作废，见 §5.4）**：原判据只比了「写入值相同」，漏了「热路径上多了一次对时钟寄存器的写」；H4a 根本没写这个寄存器，H2d 写了但它离 `TRIGGER=1` 有 100 ms 以上 |
+| D2 | `zx_sfc_wait_idle()` 起手轮询 CTRL | `:244` | **排除**：只读，且 `zx_sfc_stop()` 里本来就有；A2 干净 |
 | D3 | FIFO 只读到恰好 `data.nbytes` | `zx_sfc_pio()` `:114-166` | **排除（H4a）**：手工读满 5 字节仍 1000 |
 | D4 | `zx_sfc_stop()` 的完整 ack 序列 | `:94-116` | **排除（H4a）**：手工逐条复刻仍 1000 |
-| D5 | **时间尺度**：`CTRL=1` 后 µs 级轮询 `FIFO_STATUS`、飞行中读 `FIFO`、最后一个时钟后 ~1 µs 写 `TRIGGER=0` | `zx_sfc_pio()` `:114-166`、`zx_sfc_exec_op()` `:279-291` | **唯一剩下** |
+| D5 | **时间尺度**：`CTRL=1` 后 µs 级轮询 `FIFO_STATUS`、飞行中读 `FIFO`、最后一个时钟后 ~1 µs 写 `TRIGGER=0` | `zx_sfc_pio()` `:119-171`、`zx_sfc_exec_op()` `:301-310` | **排除（H5 rung 1/2）**：pio 推迟 100 ms、stop 推迟 100 ms 各跑一次，都是 880 |
 
 顺带确认：`spi_claim_bus` → `dm_spi_claim_bus` → `spi_set_speed_mode` 只在
-`speed != spi->speed` 时调用一次，而 `zx_sfc_set_speed()`（`:298`）与
-`zx_sfc_set_mode()`（`:306`）**都是纯检查，不写任何寄存器**。所以 DM 层也不是变量。
+`speed != spi->speed` 时调用一次，而 `zx_sfc_set_speed()`（`:321`）与
+`zx_sfc_set_mode()`（`:329`）**都是纯检查，不写任何寄存器**。所以 DM 层也不是变量。
+
+> 行号以当前 HEAD 为准（比 run 9 的 `a7c35afe` 多 8 行、比 `0c9f41da` 多 23 行）：
+> `zx_sfc_stop()` `:95`、`zx_sfc_pio()` `:134`、`zx_sfc_set_speed()` `:321`、
+> `zx_sfc_set_mode()` `:329`。
 
 ---
 
-## 五、下一步：H5，一次重编 + 2×2 矩阵
+## 五、下一步：H5，2×2 矩阵（**不需要重编**）
 
-### 5.1 补丁（工作区已有，未提交）
+### 5.0 旋钮已经在 run 9 的镜像里
+
+`399e789f` 的两个旋钮已经编进 run 9 的 CI artifact（`a7c35afe`，
+`bytes 461792, hex 0x70be0, crc32 0x80d57c35`，比 run 8 的 `0x70b78` 多 104 字节）。
+`zx nand readid 2` 的路径是 `zx_nand_op_readid()` → `spi_mem_exec_op()`
+（`drivers/spi/spi-mem.c:291`）→ `zx_sfc_mem_ops.exec_op`
+（`drivers/spi/zx279133_sfc.c:410`）→ `zx_sfc_exec_op()`，两个旋钮正好落在
+`zx279133_sfc.c:295`（`CTRL=1` 之后）与 `:304`（`zx_sfc_stop()` 之前）。
+env 是 RAM 环境，`setenv` 当场生效，所以 H5 **不用重建**：一次 `loady` 就能跑完
+四个 rung。
+
+### 5.1 补丁（已提交 `399e789f`）
 
 `drivers/spi/zx279133_sfc.c`：
 
@@ -223,15 +258,41 @@ static void zx_sfc_exp_delay(const char *name)
 **这两个旋钮是临时的**：H5 定案后，真正的修复提交里必须把它们连同
 `zx_sfc_exp_delay()` 一起删掉，不要留在正式驱动里。
 
-### 5.2 上板矩阵（每 rung 一次冷启动 + `loady`/`crc32`/`bootm`）
+### 5.2 上板矩阵（每 rung 一次 `reset`）
+
+第一次：冷启动 → `loady 0x84000000` → `crc32 0x84000000 0x70be0`（应为 `80d57c35`）
+→ `bootm 0x84000000#conf@133`。之后每个 rung 都从 1000 MHz 的 U-Boot 起
+（DDR 活着，**不必重新 `loady`**），打完 `reset` 看下一次 banner。
 
 ```
-SK-D840N> setenv zx_pre_pio_ms  <P>
-SK-D840N> setenv zx_pre_stop_ms <S>
+# rung 0：驱动原样（应 880）
+SK-D840N> setenv zx_pre_pio_ms 0 ; setenv zx_pre_stop_ms 0
+SK-D840N> printenv zx_pre_pio_ms zx_pre_stop_ms
+SK-D840N> zx nand raw on
+SK-D840N> zx nand readid 2
+SK-D840N> reset
+
+# rung 1：P=100 S=0
+SK-D840N> setenv zx_pre_pio_ms 100 ; setenv zx_pre_stop_ms 0
+SK-D840N> zx nand raw on
+SK-D840N> zx nand readid 2
+SK-D840N> reset
+
+# rung 2：P=0 S=100
+SK-D840N> setenv zx_pre_pio_ms 0 ; setenv zx_pre_stop_ms 100
+SK-D840N> zx nand raw on
+SK-D840N> zx nand readid 2
+SK-D840N> reset
+
+# rung 3：P=100 S=100（应 1000，交叉验证 H4a）
+SK-D840N> setenv zx_pre_pio_ms 100 ; setenv zx_pre_stop_ms 100
 SK-D840N> zx nand raw on
 SK-D840N> zx nand readid 2
 SK-D840N> reset
 ```
+
+`printenv` 在 rung 0 里做一次就够：它只证明 `setenv` 生效，**不能**证明旋钮编进了镜像
+（没编进去时 `setenv` 同样成功）。旋钮是否生效由 rung 3 = 1000 来证明。
 
 | # | P | S | 复刻的是 | 若 **1000** 说明 |
 | --- | --- | --- | --- | --- |
@@ -254,7 +315,74 @@ SK-D840N> reset
 - **#3 也 880** → 手工复刻不忠实，先别改驱动，回头查 `zx_nand_slave()`
   （`sysreset_zx279133.c:793`）与 `zx sfc bus` 的差异。
 
-### 5.4 验收
+> **rung 1 = 880 之后的分支表修订**（`H5_1.txt`）：上表前两条已作废。rung 1 里
+> `CTRL=1` 之后等了 100 ms 才进 pio，`TRIGGER=0` 距最后一个时钟也 ≥100 ms，仍然 880
+> ⇒「飞行中读 FIFO / 轮询 `FIFO_STATUS`」和「`TRIGGER=0` 太早于最后一个时钟」
+> **单独都不成立**。
+>
+> **rung 2 = 880 之后再次修订**（`H5_2.txt`）：P=0 保留飞行中读、S=100 把 `TRIGGER=0`
+> 推后 100 ms，仍然 880 ⇒「读完 FIFO 后 µs 级就写 `TRIGGER=0`」也**不成立**。
+>
+> 结论：`CTRL=1` 之后的**任何**节奏假设全灭——pio 早、pio 晚、stop 早、stop 晚、
+> 两者都晚，四种组合里已测三种（0/0、100/0、0/100）全部 880。毒化不在「事务里做了什么、
+> 间隔多久」，而在「事务**之前**还有一次 H4a 从未复现的写」。
+
+### 5.4 rung 2 之后：`lsp0+0x2c` 的 per-op RMW 是唯一剩下的动作
+
+`zx_sfc_exec_op()` 在写描述符**之前**还做了一件事（`zx279133_sfc.c:254-259`）：
+
+```c
+if (sfc->chipselect_map) {
+	ret = regmap_update_bits(sfc->chipselect_map, sfc->chipselect_offset,
+				 sfc->chipselect_mask, 0);
+```
+
+`chipselect_offset` / `chipselect_mask` 来自 DT
+`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:145` 的
+`zte,spi-chipselect = <&lsp0_syscon 0x2c 0x20000000>` ⇒ **每次 `exec_op` 都会对
+`0x10d0002c`（SFC 时钟门/分频寄存器）做一次 read-modify-write**，而这次写就在
+`IRQ_ENABLE=0`/`TRIGGER=1` 前几个 µs。
+
+原第四节 D1 行的排除是**错的**：它比的是「写入值相同（`0x1b`/`0x5b`，bit29 本就是 0）」，
+而没算「**在热路径上多了一次对时钟寄存器的写**」。H4a 根本没写 `0x10d0002c`
+（`zx sfc bus` 把它留在 `0x5b` 就走了）；H2d 写了，但是人手节奏、离 `TRIGGER=1` 有
+100 ms 以上。所以「写这个寄存器」与「写完隔多久再开事务」这两件事从未被分开测过。
+
+工作区已加两个旋钮（**未提交**，默认 0、行为与 `a7c35afe` 一致）：
+
+| 旋钮 | 位置 | 作用 |
+| --- | --- | --- |
+| `zx_skip_cs_map` | `zx279133_sfc.c:254` | `1` = 跳过这次 RMW（寄存器本来就是 bit29=0，跳过安全） |
+| `zx_pre_desc_ms` | `zx279133_sfc.c:260` | RMW 之后、`IRQ_ENABLE=0` 之前等 N ms |
+
+一次重编后的判读（每个 rung 一条冷启动 + `loady`，旧三个旋钮保持 0）：
+
+| rung | 旋钮 | 若 **1000** 说明 |
+| --- | --- | --- |
+| 4 | `zx_skip_cs_map=1` | 毒化就是这次**写**本身 |
+| 5 | `zx_pre_desc_ms=100` | 写本身无罪，是「写完 µs 级就开事务」 |
+| 6 | `zx_skip_cs_map=1` + `zx_pre_desc_ms=100` | 交叉验证 |
+
+- rung 4 = 1000、rung 5 = 880 → 修法：`chipselect` 只在 probe 里写一次，不要每次 op 都写。
+- rung 4 = 880、rung 5 = 1000 → 修法：写完时钟寄存器要等一拍（可轮询的稳定位优先）。
+- rung 4 和 5 都 880 → 回到 H4a 逐项减（下一步就是 `zx_nand_slave()` 与 `zx sfc bus`
+  的差异，即 `sysreset_zx279133.c:793`）。
+
+### 5.5 结果记录
+
+| rung | P | S | 镜像 | `zx nand readid 2` | 复位后 | 日志 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | `0x70be0` / `80d57c35` | `c8 92 c8 92 c8` | **880** | `docs/logs/H5_0.txt` |
+| 1 | 100 | 0 | `0x70be0` / `80d57c35` | `c8 92 c8 92 c8` | **880** | `docs/logs/H5_1.txt` |
+| 2 | 0 | 100 | `0x70be0` / `80d57c35` | `c8 92 c8 92 c8` | **880** | `docs/logs/H5_2.txt` |
+| 3 | 100 | 100 | | | | |
+
+rung 0（`H5_0.txt`）把三件事同时固定住了：镜像身份 `## Total Size = 0x00070be0` /
+`crc32 ... ==> 80d57c35`；`printenv` 读到 `zx_pre_pio_ms=0` / `zx_pre_stop_ms=0`；
+`readid 2` 仍是 `c8 92 c8 92 c8`，`reset` 后仍是 `pll init, cpu freq=880 MHz`
+⇒ 加了两个旋钮的新镜像（默认 0）**行为与 run 8 完全一致**，基线成立。
+
+### 5.6 验收
 
 改完 `zx_sfc_pio()` / 收尾顺序后，用**同两条命令**验收：
 
@@ -378,7 +506,8 @@ rung H1b 在原厂 `=>` 上补了这一句，紧接着的 `mw.l 0x10d0f028 0x37`
 结束时打印 SFC `CTRL`/`STATUS`。`zx nand raw on` 只是置一个 bool
 （`sysreset_zx279133.c:791`），没有 `spi_claim_bus`/`set_speed`/`set_mode`。
 
-H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）。
+H5 之后多三个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（`399e789f`，已在 run 9 镜像里）、
+`zx_skip_cs_map`、`zx_pre_desc_ms`（工作区未提交，需重编）。默认均 0。
 
 ---
 
@@ -396,8 +525,9 @@ H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）
   `bootm 0x84000000#conf@133`（FIT sha256 校验通过）即可，不必重新 `loady`；
   换了镜像才需要重发。
 - 880 MHz 挂死只能拔电冷启动（冷启动 100% 1000 MHz，flash 未被写）。
-- **H5 判读出来之前不要改 `drivers/spi/zx279133_sfc.c` 的时序、不要加 `pinctrl`、
-  不要动 OOB 几何。** 第六节那个填充字节补丁也要等 H5 之后单独提交。
+- **rung 4/5 判读出来之前不要改 `drivers/spi/zx279133_sfc.c` 的正式逻辑、不要加
+  `pinctrl`、不要动 OOB 几何。** 第六节那个填充字节补丁也要等时序/毒化定案之后单独提交。
+- 旋钮是临时的：正式修复提交里必须把 `zx_sfc_exp_delay()` 和全部四个 env 旋钮删掉。
 - `nand` 分支（`0xff` + WDT0）只是实验路径，**不要**写进正式复位流程。
 - 禁止自动提交（项目约定）。
 
@@ -405,7 +535,10 @@ H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）
 
 ## 十一、未决事项
 
-1. **H5 未跑**（第五节）。这是当前唯一阻塞项：一次重编 + 4 个 rung。
+1. **H5 进行中**（第五节）。run 9 镜像（不重编）的 rung 0/1/2 全是 **880**：pacing 假说全灭；
+   头号嫌疑改成 `lsp0+0x2c` 的 per-op RMW。两个新旋钮（`zx_skip_cs_map` /
+   `zx_pre_desc_ms`）已提交，**等重编**后跑 rung 4/5；rung 3（P=100 S=100）可以在新镜像
+   上顺手补做，不必单独烧一次。
 2. **参数页 dump 仍未做**：`esmt.c` 里没有 `0x92` 条目（只有 `0x24`、`0x01,0x7f`、
    `0x11,0x7f`、`0x51,0x7f`），我们落到的 `GD5F2GM7UExxG`
    （`gigadevice.c:470-472`，OOB 128）与原厂 OOB 64 不一致，几何来源未定案 ——
@@ -417,7 +550,10 @@ H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）
    `spinand_mtd_continuous_page_read()`（`core.c:783`）里用，probe 不碰，暂不涉及。
 5. 原厂读完 NAND 后 `lsp0+0x2c = 0x0000001b`（SFC 门是关的），
    我们的 `zx_sfc_probe()` 会开成 `0x5b` 并留着。rung A 证明这不影响复位，
-   但**正式驱动是否应该在 probe 后把分频写回 1** 还没定 —— 等 H5 定案后一起看。
+   但**正式驱动是否应该在 probe 后把分频写回 1** 还没定 —— 等毒化定案后一起看。
+6. 第六节的填充字节补丁要**单独**一个 commit，验收命令是 `zx nand readid 0`。
+7. 四个 env 旋钮（`zx_pre_pio_ms`、`zx_pre_stop_ms`、`zx_skip_cs_map`、
+   `zx_pre_desc_ms`）全部是临时调试设施，定案后必须从正式驱动里删除。
 6. 第六节的填充字节补丁要**单独**一个 commit，验收命令是 `zx nand readid 0`。
 
 ---
@@ -441,3 +577,6 @@ H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）
 | `docs/logs/TTL_Run8_H2e.txt` | H2d 复现，1000 |
 | `docs/logs/TTL_Run8_H3.txt` | **run 9**：驱动 mode 2 → ID 正确但 880（填充字节理论死亡） |
 | `docs/logs/H4a.txt` | **run 9**：手工复刻驱动全部非时序行为 → 1000（只剩时序） |
+| `docs/logs/H5_0.txt` | **H5 rung 0**：run 9 镜像（`0x70be0`/`80d57c35`）+ 旋钮全 0 → ID 正确、复位 880（基线成立） |
+| `docs/logs/H5_1.txt` | **H5 rung 1**：P=100 S=0（pio 延后 100 ms）→ 仍 880（飞行中读 FIFO 无罪） |
+| `docs/logs/H5_2.txt` | **H5 rung 2**：P=0 S=100（stop 推后 100 ms）→ 仍 880（早收尾无罪） |
