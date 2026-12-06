@@ -26,6 +26,7 @@
 #include <syscon.h>
 #include <vsprintf.h>
 #include <asm/io.h>
+#include <linux/arm-smccc.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/err.h>
@@ -36,6 +37,15 @@
 
 /* drivers/mtd/nand/spi/core.c, selected by CONFIG_MTD_SPI_NAND. */
 extern U_BOOT_DRIVER(spinand);
+
+/*
+ * board/zte/sk-d840n/smc.S: a bare SMC with the four arguments already in
+ * x0-x3.  Used instead of invoke_psci_fn(), which dispatches on a psci_method
+ * global that only an "arm,psci" DT node ever sets -- a node this build does
+ * not have on purpose.
+ */
+extern unsigned long zx_smc_call(unsigned long fn, unsigned long a1,
+				 unsigned long a2, unsigned long a3);
 
 #define ZX_WDT_CONFIG			0x04
 #define ZX_WDT_LOAD			0x08
@@ -309,15 +319,81 @@ fail:
 	return CMD_RET_FAILURE;
 }
 
+/*
+ * Answers are always printed raw next to the decoded PSCI return code: the
+ * unexpected ones are the whole point of these experiments, and the name is
+ * what makes "0xfffffffffffffff8" readable as DISABLED.
+ */
+static const char *zx_psci_ret_name(unsigned long ret)
+{
+	switch ((long)ret) {
+	case 0:
+		return "SUCCESS";
+	case -1:
+		return "NOT_SUPPORTED";
+	case -2:
+		return "INVALID_PARAMS";
+	case -3:
+		return "DENIED";
+	case -4:
+		return "ALREADY_ON";
+	case -5:
+		return "ON_PENDING";
+	case -6:
+		return "INTERNAL_FAILURE";
+	case -7:
+		return "NOT_PRESENT";
+	case -8:
+		return "DISABLED";
+	case -9:
+		return "INVALID_ADDRESS";
+	default:
+		return "unknown";
+	}
+}
+
+static void zx_psci_report(const char *what, unsigned long ret)
+{
+	printf("ZX279133: %s returned 0x%016lx (%ld, %s)\n", what, ret,
+	       (long)ret, zx_psci_ret_name(ret));
+}
+
+/*
+ * `zx psci` only asks questions, it never resets.  It exists to tell whether
+ * the monitor still answers after this stage has talked to the SPI-NAND: run it
+ * before and after `mtd list` in the same session and compare.  A monitor that
+ * stops answering is a second, independent symptom of whatever `mtd list`
+ * leaves behind, and one that costs no reset to observe.
+ */
+static int do_zx_psci(struct cmd_tbl *cmdtp, int flag, int argc,
+		      char *const argv[])
+{
+	zx_psci_report("SMCCC_VERSION",
+		       zx_smc_call(ARM_SMCCC_VERSION, 0, 0, 0));
+	zx_psci_report("PSCI_VERSION",
+		       zx_smc_call(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0));
+	zx_psci_report("PSCI_FEATURES(SYSTEM_RESET)",
+		       zx_smc_call(PSCI_1_0_FN_PSCI_FEATURES,
+				   PSCI_0_2_FN_SYSTEM_RESET, 0, 0));
+	zx_psci_report("PSCI_FEATURES(SYSTEM_RESET2)",
+		       zx_smc_call(PSCI_1_0_FN_PSCI_FEATURES,
+				   PSCI_1_1_FN_SYSTEM_RESET2, 0, 0));
+
+	return CMD_RET_SUCCESS;
+}
+
 U_BOOT_LONGHELP(zx,
 	"nandfeat [show|save|restore|reset] - inspect or clean the SPI-NAND die\n"
 	"    show     print block lock (0xa0), config (0xb0), status (0xc0)\n"
 	"    save     remember the three registers\n"
 	"    restore  write the remembered block lock and config back\n"
-	"    reset    send a soft reset (0xff) and print the registers again\n");
+	"    reset    send a soft reset (0xff) and print the registers again\n"
+	"psci - ask the monitor above us without resetting anything\n"
+	"    prints SMCCC_VERSION, PSCI_VERSION and both reset feature bits\n");
 
 U_BOOT_CMD_WITH_SUBCMDS(zx, "ZX279133 board commands", zx_help_text,
-			U_BOOT_SUBCMD_MKENT(nandfeat, 2, 0, do_zx_nandfeat));
+			U_BOOT_SUBCMD_MKENT(nandfeat, 2, 0, do_zx_nandfeat),
+			U_BOOT_SUBCMD_MKENT(psci, 1, 0, do_zx_psci));
 
 /*
  * Reset through the firmware above us, bypassing WDT0 entirely.
@@ -326,44 +402,46 @@ U_BOOT_CMD_WITH_SUBCMDS(zx, "ZX279133 board commands", zx_help_text,
  * needs a firmware-level reset": if PSCI brings the board back at 1000 MHz,
  * the fault is in what WDT0 does not reset, not in what this stage touched.
  *
- * Run 5 showed that the vendor monitor answers PSCI_VERSION (v1.0) but
- * returns from SYSTEM_RESET instead of resetting, so psci_sys_reset() cannot
- * serve as the reset path: it reports "System reset not supported on this
- * platform" and leaves the board at our prompt.  Call the conduit directly and
- * print every raw return value instead; a "returned" line is then proof that
- * no reset happened, and the board says which call, if any, is implemented.
+ * Run 6 lesson: invoke_psci_fn() cannot be used here.  It dispatches on the
+ * global psci_method, which only psci_probe() sets from an "arm,psci" DT node,
+ * and this build has no such node on purpose.  psci_method then stays 0 while
+ * PSCI_METHOD_SMC is 2, so every call returned PSCI_RET_DISABLED (-8) without
+ * issuing an SMC at all: five identical -8 lines that said nothing about the
+ * monitor.  zx_smc_call() is the same bare SMC the boot-time probe uses, and it
+ * depends on neither Kconfig nor the device model.
+ *
+ * Every raw return value is printed.  A "returned" line is proof that no reset
+ * happened, and the board then says which call, if any, the monitor implements.
  */
 static int zx_psci_reset(enum sysreset_t type)
 {
-#if IS_ENABLED(CONFIG_ARM_PSCI_FW)
-	unsigned long ret;
-
 	printf("ZX279133: reset through PSCI (sysreset type %d)\n", type);
 
-	ret = invoke_psci_fn(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0);
-	printf("ZX279133: PSCI_VERSION returned %#lx\n", ret);
-
-	ret = invoke_psci_fn(PSCI_1_0_FN_PSCI_FEATURES,
-			     PSCI_1_1_FN_SYSTEM_RESET2, 0, 0);
-	printf("ZX279133: PSCI_FEATURES(SYSTEM_RESET2) returned %#lx\n", ret);
+	zx_psci_report("SMCCC_VERSION",
+		       zx_smc_call(ARM_SMCCC_VERSION, 0, 0, 0));
+	zx_psci_report("PSCI_VERSION",
+		       zx_smc_call(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0));
+	zx_psci_report("PSCI_FEATURES(SYSTEM_RESET)",
+		       zx_smc_call(PSCI_1_0_FN_PSCI_FEATURES,
+				   PSCI_0_2_FN_SYSTEM_RESET, 0, 0));
+	zx_psci_report("PSCI_FEATURES(SYSTEM_RESET2)",
+		       zx_smc_call(PSCI_1_0_FN_PSCI_FEATURES,
+				   PSCI_1_1_FN_SYSTEM_RESET2, 0, 0));
 
 	printf("ZX279133: calling PSCI SYSTEM_RESET\n");
-	ret = invoke_psci_fn(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0);
-	printf("ZX279133: PSCI SYSTEM_RESET returned %#lx\n", ret);
+	zx_psci_report("PSCI SYSTEM_RESET",
+		       zx_smc_call(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0));
 
 	/* reset_type[31] = 0 (architectural), [30:0] = 1 (SYSTEM_COLD_RESET) */
 	printf("ZX279133: calling PSCI SYSTEM_RESET2 (cold)\n");
-	ret = invoke_psci_fn(PSCI_1_1_FN_SYSTEM_RESET2, 1, 0, 0);
-	printf("ZX279133: PSCI SYSTEM_RESET2(cold) returned %#lx\n", ret);
+	zx_psci_report("PSCI SYSTEM_RESET2(cold)",
+		       zx_smc_call(PSCI_1_1_FN_SYSTEM_RESET2, 1, 0, 0));
 
 	printf("ZX279133: calling PSCI SYSTEM_RESET2 (warm)\n");
-	ret = invoke_psci_fn(PSCI_1_1_FN_SYSTEM_RESET2, 0, 0, 0);
-	printf("ZX279133: PSCI SYSTEM_RESET2(warm) returned %#lx\n", ret);
+	zx_psci_report("PSCI SYSTEM_RESET2(warm)",
+		       zx_smc_call(PSCI_1_1_FN_SYSTEM_RESET2, 0, 0, 0));
 
 	printf("ZX279133: PSCI reset unavailable, the monitor answered every call\n");
-#else
-	printf("ZX279133: PSCI reset unavailable, CONFIG_ARM_PSCI_FW is off\n");
-#endif
 
 	return -ENOSYS;
 }
