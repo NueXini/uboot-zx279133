@@ -1,0 +1,443 @@
+# Run 9 交接：毒化锁定在 `zx_sfc_exec_op()` 的**时序**里，寄存器内容全部无罪
+
+## 零、一句话结论
+
+run 8 的 18 个 rung 加上 run 9 的 H3/H4a，把「复位后 880 MHz」夹到了一处：
+
+> **同样的寄存器、同样的写入顺序、同样的 5 字节 FIFO 记账、同样的 `zx_sfc_stop()`
+> ack 序列 —— 用 `mw.l` 手敲一遍是干净的（1000 MHz），走我们的
+> `zx_sfc_exec_op()` 就毒化（880 MHz）。**
+> 手工每条 `mw.l` 之间隔 ~100 ms，驱动在 `CTRL=1` 之后 µs 级就开始轮询
+> `FIFO_STATUS`、在传输未结束时读 `FIFO`、并在最后一个时钟后 ~1 µs 就写
+> `TRIGGER=0`。**这是两者之间唯一剩下的差异。**
+
+两条关键新证据：
+
+- **H3**：`zx nand readid 2`（1 个填充字节，`MODE=0x06`/`FORMAT=0x1000`，与干净的
+  手工 rung H2d 逐位相同）走驱动 → **880 MHz**，而 ID 读得**完全正确**
+  （`c8 92 c8 92 c8`）。⇒「填充字节」理论死亡；毒化不是数据错误。
+- **H4a**：把驱动除「快」以外的全部行为手工复刻（5 字节读满、完整
+  `zx_sfc_stop()` ack 序列、`ADDRESS` 也写）→ **1000 MHz**。
+  ⇒ 寄存器内容、写入集合、FIFO 记账、收尾顺序全部无罪。
+
+下一步是 H5：**一次重编 + 2×2 env 矩阵**（第五节），把「飞行中读 FIFO」和
+「太早拉 CS」拆开。补丁已在工作区改好，未提交。
+
+---
+
+## 一、当前状态
+
+| | |
+| --- | --- |
+| 分支/镜像 | `main` = `0c9f41da`（`5ae69392` 只加了文档） |
+| itb 长度 | `0x70b78`（`## Total Size = 0x00070b78 = 461688 Bytes`） |
+| crc32 | `e548a466` |
+| banner | `U-Boot 2026.07-g0c9f41da4970 (Dec 06 2026 - 05:46:50 +0000)` |
+| 旧镜像 | `a447b78d` = itb `0x70aa8` / crc32 `23a4b47e` |
+| 复位方式 | `reset` → `reset through WDT0 (wdt)`（`drivers/sysreset/sysreset_zx279133.c`） |
+| 判据 | `pll init, cpu freq=1000 MHz` → 干净；`880 MHz` → 毒化，随后 `crpm init ok` 之后挂死 |
+| 工作区 | **有一版未提交的 H5 旋钮补丁**（`drivers/spi/zx279133_sfc.c`，见第五节） |
+
+冷启动（拔电 ≥10 s）**100% 是 1000 MHz**，flash 全程未被写。
+`5ae69392` 之后 `docs/handoff-run8-draft.md` 有一版未提交的重写，它已在本轮被改写并
+重命名为 `docs/handoff-run9-draft.md`（即本文件）。
+
+> 全文的行号以 `0c9f41da` 为准。工作区里那版 H5 旋钮补丁会让
+> `drivers/spi/zx279133_sfc.c` 的行号整体后移约 15 行，引用前先 `git stash` 或
+> 用 `git show 0c9f41da:<path>` 核对。
+
+---
+
+## 二、run 8 ladder（18 rung，历史）
+
+| rung | 命令要点 | 复位后 | 结论 |
+| --- | --- | --- | --- |
+| A | `zx sfc clk on`（只写两个时钟门 + 分频，`lsp0+0x2c` `0x1b`→`0x5b`） | **1000** | 时钟门/分频无罪 |
+| A2 | `zx sfc bus`（`zx_sfc_probe()` 全流程，含 `zx_sfc_stop()`，不碰 die） | **1000** | 控制器 probe 无罪 |
+| B | `zx nand raw on` → `zx nand readid`（mode 0/1/2 全跑） | **880** | 真实事务就够毒化 |
+| B2 | `save` → `dump` → `diff`(`0 of 448`) → `readid` → `diff`(`1 of 448`) | 未复位 | SFC 窗口读回没有判别力（第八节） |
+| C | `zx nand page 0`（一次 `0x13` + 一次 `0x03`） | **880** | 与命令字无关 |
+| D | `save` → `mtd list` → `diff`(`1 of 448`) → `restore`（写回 `lsp0+0x2c`） | **880** | 三个窗口里的状态不是元凶 |
+| E | `mtd list` 对照 | **880** | 对照成立 |
+| F | **原厂 `=>`**：`nand read 0x84000000 0x4200000 0x20000` → `reset` | **1000** | 平台无罪，**(e) 排除** |
+| G | `zx sfc bus` → `mw.l 0x10d0002c 1b`→`5b` → `zx nand page 0` → `mw.l ... 1b` → `reset` | **880** 挂死 | 复位边沿不是原因，**(f) 排除** |
+| H1 | `zx sfc bus` → 写 `IRQ_ENABLE`/`CFG`/`MODE`/`FORMAT`/`LENGTH`/`COMMAND`，**漏了 `TRIGGER=1`** | **1000** | ⚠️ **无效 rung**：没写 `TRIGGER=1`，所有描述符写入被硬件丢弃（第八节 8.2），等于什么都没做 |
+| H1b | 同 H1；复位后在**原厂 `=>`** 上 `mw.l 0x10d0f008 1` → `mw.l 0x10d0f028 0x37` → 读回 **`0x37`** | 1000 | 反证 `TRIGGER=1` 才会打开描述符窗口 |
+| H1c | `zx sfc bus` → `IRQ_ENABLE=0` → `TRIGGER=1` → `COMMAND=0x9f` → `CFG=0x1c440` → `MODE=6` → `FORMAT=0x1000` → `LENGTH=4` → `IRQ_STATUS=0xff` → `IRQ_ENABLE=0x37` → `CTRL=1` → 读 FIFO | **1000**，ID = `c8 92 c8 92 c8` | 手工全事务干净 |
+| H1e | H1c + 收尾 `TRIGGER=0`（整块归零） | **1000** | 收尾方式无关 |
+| H2 | `zx nand readid`（mode 0 → `ff c8 92 c8 92`，mode 1/2 → `c8 92 c8 92 c8`）→ `reset` | **880** | 0 填充字节的读法错位一字节 |
+| H2b | `zx sfc save` → `zx nand readid 0` → `diff`(`1 of 448`) | **880** | 毒化时寄存器窗口与干净时一致 |
+| H2c | `zx sfc bus` → `mw.l 0x10d0002c 0x1b`（分频 2→1，回到 100 MHz）→ `zx nand readid 0` → `ff c8 92 c8 92` | **880** | **频率不是变量** |
+| H2d | `zx sfc bus` → `mw.l 0x10d0002c 0x1b` → **手工**全事务（`MODE=6`/`FORMAT=0x1000`） | **1000** | **probe + 时钟写 + 手工事务 = 干净** |
+| H2e | 不 probe，直接手工全事务（与 H2d 同参数） | **1000** | 复现 H2d |
+
+日志：`docs/logs/TTL_Run8_{A2,B,B2,C,D,F,G,H1,H1b,H1c,H1e,H2,H2b,H2c,H2d,H2e}.txt`。
+
+---
+
+## 三、run 9：H3 与 H4a，把「填充字节」和「寄存器内容」一起排除
+
+### 3.1 H3 —— 驱动的 1 填充字节事务（决定性反证）
+
+日志 `docs/logs/TTL_Run8_H3.txt`。
+
+```
+=> loady 0x84000000          → ## Total Size = 0x00070b78 = 461688 Bytes
+=> crc32 0x84000000 0x70b78  → e548a466
+=> bootm 0x84000000#conf@133 → 1000 MHz 冷启动 → SK-D840N>
+
+SK-D840N> zx nand raw on
+ZX279133: raw NAND access on
+SK-D840N> zx nand readid 2
+ZX279133: SFC bus probed, raw access at 50000000 Hz
+ZX279133: 0x9f mode 2: c8 92 c8 92 c8
+ZX279133: SFC CTRL 0x000000 (idle), status 0x000000
+SK-D840N> reset
+ZX279133: reset through WDT0 (wdt)
+
+pll init, cpu freq=880 MHz
+crpm init ok
+（挂死）
+```
+
+三个要点：
+
+1. **ID 完全正确**（`c8 92 c8 92 c8`）。die 与控制器握手正常，没有「慢一个字节」。
+   ⇒ 原第四节那套「控制器提前拉高 CS、die 停在中间态」的**机制解释作废**。
+2. **`MODE=0x06` / `FORMAT=0x1000` 与干净的 H2d 逐位相同**，却 880。
+   ⇒「唯一差别是填充字节」这句话不能再写。
+3. 收尾 `SFC CTRL 0x000000 (idle)`、`status 0x000000`，与 H4a 一致。
+   ⇒ 毒化留下的不是可读的寄存器状态（这也解释 rung D 为什么还原 448 dword 没用）。
+
+confound 记一笔：H3 跑在 **50 MHz**（`zx sfc bus` 把 `lsp0+0x2c` 留成 `0x5b`），
+H2d 手工写回了 `0x1b`/100 MHz。但 H2c 已经在 100 MHz 下用驱动毒化过，频率不是变量。
+
+### 3.2 H4a —— 手工复刻驱动的全部非时序行为
+
+日志 `docs/logs/H4a.txt`。目标：把 D3（FIFO 只读到 5 字节就停）和 D4
+（`zx_sfc_stop()` 的完整 ack 序列）也搬到手工侧。
+
+```
+SK-D840N> zx sfc bus                     # 不写 0x2c，停在 50 MHz，与 H3 对齐
+ZX279133: SFC bus probed, no die traffic
+SK-D840N> mw.l 0x10d0f028 0x00000000     # IRQ_ENABLE=0
+SK-D840N> mw.l 0x10d0f008 0x00000001     # TRIGGER=1
+SK-D840N> mw.l 0x10d0f020 0x0000009f     # COMMAND
+SK-D840N> mw.l 0x10d0f00c 0x0001c440     # CFG
+SK-D840N> mw.l 0x10d0f010 0x00000006     # MODE   = DATA_IN|DUMMY
+SK-D840N> mw.l 0x10d0f014 0x00001000     # FORMAT = 1 字节 dummy
+SK-D840N> mw.l 0x10d0f01c 0x00000000     # ADDRESS（驱动会写，H2d/H1e 没写）
+SK-D840N> mw.l 0x10d0f018 0x00000004     # LENGTH=4
+SK-D840N> mw.l 0x10d0f030 0x000000ff     # IRQ_STATUS=0xff
+SK-D840N> mw.l 0x10d0f028 0x00000037     # IRQ_ENABLE=0x37
+SK-D840N> mw.l 0x10d0f004 0x00000001     # CTRL=1
+SK-D840N> md.l 0x10d0f038 1              # 10d0f038: 92c892c8
+SK-D840N> md.l 0x10d0f038 1              # 10d0f038: 000000c8   ← 第 5 字节
+SK-D840N> md.l 0x10d0f030 1              # 10d0f030: 00000001
+SK-D840N> md.l 0x10d0f000 0xe            # 0x00–0x34，避开 0x38 的 FIFO
+10d0f000: 01040000 00000000 00000003 00010440
+10d0f010: 00000006 00001000 00000004 00000000
+10d0f020: 0000009f 00000889 00000037 00000081
+10d0f030: 00000001 00100020
+SK-D840N> mw.l 0x10d0f028 0x00000000     # ── 以下复刻 zx_sfc_stop()
+SK-D840N> md.l 0x10d0f02c 1              # 10d0f02c: 00000081
+SK-D840N> mw.l 0x10d0f030 0x00000001     # ack 读到的 IRQ_STATUS
+SK-D840N> mw.l 0x10d0f008 0x00000000     # TRIGGER=0
+SK-D840N> md.l 0x10d0f02c 1              # 10d0f02c: 00000000
+SK-D840N> md.l 0x10d0f030 1              # 10d0f030: 00000000
+SK-D840N> mw.l 0x10d0f030 0x00000000     # ack
+SK-D840N> md.l 0x10d0f004 1              # 10d0f004: 00000000  (wait_idle)
+SK-D840N> md.l 0x10d0f02c 1              # 10d0f02c: 00000000
+SK-D840N> reset
+
+pll init, cpu freq=1000 MHz              ← 干净
+```
+
+读法：
+
+- **5 字节读满**（`92c892c8` + `000000c8`）→ 第 5 字节本来就在 FIFO 里，驱动只读 4 个
+  也不会丢数据。**D3 排除**。
+- **完整 ack 序列**照 `zx_sfc_stop()` 逐条复刻 → **D4 排除**。
+- 回读与 H2d 逐字一致：`CTRL=0`、`TRIGGER=3`（写 1 读回 3）、`CFG=0x00010440`
+  （写 `0x1c440` 读回，bit14/15 被丢弃）、`MODE=6`、`FORMAT=0x1000`、`LENGTH=4`、
+  `COMMAND=0x9f`、`IRQ_ENABLE=0x37`、`STATUS=0x81`、`IRQ_STATUS=1`、
+  `FIFO_STATUS=0x00100020`。
+
+⇒ **H3 与 H4a 是同一个 op、同一组寄存器、同一串写，一个 880 一个 1000。**
+差的只有时间。
+
+---
+
+## 四、驱动比手工多做的事，逐条排除
+
+| # | 差异 | 位置 | 结论 |
+| --- | --- | --- | --- |
+| D1 | `lsp0+0x2c` 的 regmap RMW 清 BIT(29) | `drivers/spi/zx279133_sfc.c:229-241`、`arch/arm/dts/zx279133-skyworth-sk-d840n.dts:145` | **排除**：值是 `0x1b`/`0x5b`，bit29 本就是 0；H2d 的 `mw.l 0x10d0002c 0x1b` 等价 |
+| D2 | `zx_sfc_wait_idle()` 起手轮询 CTRL | `:229` | **排除**：只读，且 `zx_sfc_stop()` 里本来就有；A2 干净 |
+| D3 | FIFO 只读到恰好 `data.nbytes` | `zx_sfc_pio()` `:114-166` | **排除（H4a）**：手工读满 5 字节仍 1000 |
+| D4 | `zx_sfc_stop()` 的完整 ack 序列 | `:94-116` | **排除（H4a）**：手工逐条复刻仍 1000 |
+| D5 | **时间尺度**：`CTRL=1` 后 µs 级轮询 `FIFO_STATUS`、飞行中读 `FIFO`、最后一个时钟后 ~1 µs 写 `TRIGGER=0` | `zx_sfc_pio()` `:114-166`、`zx_sfc_exec_op()` `:279-291` | **唯一剩下** |
+
+顺带确认：`spi_claim_bus` → `dm_spi_claim_bus` → `spi_set_speed_mode` 只在
+`speed != spi->speed` 时调用一次，而 `zx_sfc_set_speed()`（`:298`）与
+`zx_sfc_set_mode()`（`:306`）**都是纯检查，不写任何寄存器**。所以 DM 层也不是变量。
+
+---
+
+## 五、下一步：H5，一次重编 + 2×2 矩阵
+
+### 5.1 补丁（工作区已有，未提交）
+
+`drivers/spi/zx279133_sfc.c`：
+
+```c
+#include <env.h>			/* 放在 <dm/read.h> 之后 */
+
+/*
+ * Experiment only, defaults to zero: the manual register rungs are hundreds of
+ * milliseconds apart because a human types them, while exec_op polls the FIFO
+ * and releases the chip select within microseconds of the last clock.  These
+ * two knobs reproduce that pacing without a rebuild per rung.
+ */
+static void zx_sfc_exp_delay(const char *name)
+{
+	ulong ms = env_get_ulong(name, 10, 0);
+
+	if (ms)
+		mdelay(ms);
+}
+```
+
+两个插点：
+
+- `:279` 之后（`zx_sfc_write(sfc, ZX_SFC_CTRL, ZX_SFC_CTRL_START);` 下一行）：
+  `zx_sfc_exp_delay("zx_pre_pio_ms");`
+- `:288` 之前（`stop_ret = zx_sfc_stop(sfc);` 上一行）：
+  `zx_sfc_exp_delay("zx_pre_stop_ms");`
+
+默认 0，行为与 `0c9f41da` 完全一致；env 是 RAM 环境，`setenv` 当场生效，`reset` 后
+失效，不会污染下一次。
+
+`mdelay` 由 `<linux/iopoll.h>` 间接带入的 `<linux/delay.h>` 提供。
+
+**这两个旋钮是临时的**：H5 定案后，真正的修复提交里必须把它们连同
+`zx_sfc_exp_delay()` 一起删掉，不要留在正式驱动里。
+
+### 5.2 上板矩阵（每 rung 一次冷启动 + `loady`/`crc32`/`bootm`）
+
+```
+SK-D840N> setenv zx_pre_pio_ms  <P>
+SK-D840N> setenv zx_pre_stop_ms <S>
+SK-D840N> zx nand raw on
+SK-D840N> zx nand readid 2
+SK-D840N> reset
+```
+
+| # | P | S | 复刻的是 | 若 **1000** 说明 |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | 0 | 驱动原样 | 基线，应 **880**（先确认新 build 仍复现） |
+| 1 | 100 | 0 | 等传输彻底结束后才碰 FIFO，但 `TRIGGER=0` 仍然快 | **「飞行中读 FIFO / `FIFO_STATUS`」是元凶** |
+| 2 | 0 | 100 | FIFO 仍然飞行中读，但晚 100 ms 才拉 CS | **「最后一个时钟后太快写 `TRIGGER=0`」是元凶** |
+| 3 | 100 | 100 | 完全等同手工节奏 | 应 **1000**（交叉验证 H4a） |
+
+### 5.3 判读
+
+- **#1 = 1000、#2 = 880** → 修 `zx_sfc_pio()` 的位置：改成先 `readl_poll` 到
+  `IRQ_STATUS & ZX_SFC_IRQ_ALL`，再进 `zx_sfc_pio()`。这是唯一与 Linux 可能存在的
+  顺序偏差。
+- **#1 = 880、#2 = 1000** → 修收尾：`TRIGGER=0` 必须晚于「die 结束最后一个时钟」，
+  要找可轮询的完成位，不能用 `mdelay` 硬顶。
+- **#1 和 #2 都 1000** → 两者各自都能消除毒化，取「先等完成再读 FIFO」这条更常规的
+  修法。
+- **#1 和 #2 都 880、#3 = 1000** → 需要两个条件同时满足，回到 H4a 逐项减
+  （H4a 少的是 `FIFO_STATUS` 轮询本身）。
+- **#3 也 880** → 手工复刻不忠实，先别改驱动，回头查 `zx_nand_slave()`
+  （`sysreset_zx279133.c:793`）与 `zx sfc bus` 的差异。
+
+### 5.4 验收
+
+改完 `zx_sfc_pio()` / 收尾顺序后，用**同两条命令**验收：
+
+1. `zx nand readid 2` 的 ID 仍是 `c8 92 c8 92 c8`；
+2. `reset` 后是 `pll init, cpu freq=1000 MHz`。
+
+---
+
+## 六、独立真 bug：`0x9f` 的 mode 0 少一个填充字节（**不是**毒化原因）
+
+这条仍然要修，但它**与 880 MHz 无关**——H3 已经证明 ID 正确也照样毒化。
+
+`zx_nand_op_readid()`（`drivers/sysreset/sysreset_zx279133.c:896-948`，三条 op 在
+`:915`/`:920`/`:925`）的三种 mode 实测（`TTL_Run8_H2.txt`）：
+
+| mode | `(naddr, ndummy)` | 填充字节总数 | `MODE`/`FORMAT` | 读回 ID |
+| --- | --- | --- | --- | --- |
+| 0 | `(0, 0)` | **0** | `0x02` / `0x0000` | **`ff c8 92 c8 92`** ✗ |
+| 1 | `(1, 0)` | 1 | `0x12` / `0x0000` | `c8 92 c8 92 c8` ✓ |
+| 2 | `(0, 1)` | 1 | `0x06` / `0x1000` | `c8 92 c8 92 c8` ✓ |
+
+判据：填充字节总数为 1 就正确，为 0 就整体错后一字节；地址字节和 dummy 字节等价
+⇒ 控制器/器件有**固定 1 字节流水延迟**。
+
+`SPINAND_READID_1S_1S_1S_OP(0, 0, ...)` 正是「0 填充字节」那一种。修法（在
+`zx_sfc_exec_op()` 的 `MODE`/`FORMAT` 计算里补）：
+
+```c
+if (op->data.nbytes && op->data.dir == SPI_MEM_DATA_IN &&
+    !op->addr.nbytes && !op->dummy.nbytes) {
+	mode |= ZX_SFC_MODE_DUMMY;
+	format |= 1 << 12;		/* 1 个整字节 dummy，同 whole << 12 */
+}
+```
+
+约束：
+
+- 只改编码，不改时序、不改 `zx_sfc_pio`、不改时钟。
+- 注释必须写明「ZX279133 的 SFC 有固定 1 字节流水延迟，这是与 Linux 的已知偏差」，
+  否则下一个人会把它当 bug 改回去。
+- 条件写的是「data-in 且无地址无 dummy」，目前只有 `0x9f` 命中；加新 op 时要重新审视。
+- 验收：`zx nand readid 0` 的 ID 从 `ff c8 92 c8 92` 变成 `c8 92 c8 92 c8`。
+- **必须在 H5 定案之后单独提交**，不要和时序修复混在一个 commit 里。
+
+另注：`:250` 的 `whole = op->dummy.nbytes / width` 在 `dummy.buswidth == 0` 时会除零。
+现有 op 都填了 buswidth，暂未触发，改上面那段时顺手加个保护。
+
+---
+
+## 七、run 8 顺带解决的两个老问题
+
+### 7.1 `zx sfc dump` 对 SFC 窗口没有判别力（定案）
+
+**SFC 描述符寄存器是活的，写入确实生效，但 `TRIGGER=0`（`zx_sfc_stop()` 的最后一个
+写）会把整块归零回上电默认值。** 而 `zx sfc dump` / `diff` 永远在一次操作**之后**
+跑，看到的要么是归零后的全 0（H1e：`10d0f020: 00000000 00000889 00000000 00000000`），
+要么是上电默认描述符（`CFG=0x00010000`、`MODE=0x12`、`FORMAT=0x1040`，即一条 `0x0b`
+快读的形状 —— rung H1/H1b 与 rung F 原厂 dump 逐字相同正是因为这个）。
+
+反过来，**在 `TRIGGER=0` 之前 dump 就能看到真值**（H4a，见 3.2）。结论：以后要看
+事务残留，必须在 `TRIGGER=0` 之前 dump；`zx sfc diff` 对 SFC 窗口天然盲（工具限制，
+不是硬件只读）。硬件另有两条恒定掩码：`CFG` 的 bit14/15 写入被丢弃（写 `0x0001c440`
+读回 `0x00010440`），`TRIGGER` 读回会带上硬件位（写 1 读回 3）。
+
+SFC 窗口的物理布局（rung B2）：块只有 `0x40` 字节，在 `0x80` 字节处镜像，所以 256
+dword 里有 224 个是重复的，看 `diff` 只需看前 16 个 dword。
+
+### 7.2 `TRIGGER=1` 之前写的描述符会被静默丢弃
+
+rung H1 写 `IRQ_ENABLE=0x37` 后立刻读回 **`0`**，写 `CFG/MODE/FORMAT/LENGTH/COMMAND`
+后读回全是上电默认值 —— 因为 H1 **漏了 `mw.l 0x10d0f008 0x00000001`**。
+rung H1b 在原厂 `=>` 上补了这一句，紧接着的 `mw.l 0x10d0f028 0x37` 就读回 **`0x37`**。
+
+⇒ **必须先写 `TRIGGER=1` 再写描述符**。我们的驱动顺序是对的
+（`zx279133_sfc.c:270` 在 `:271-277` 之前），但手敲实验必须遵守，
+否则 rung 等于空跑 —— **H1 的「1000 MHz」判读作废，不要引用它当证据。**
+
+---
+
+## 八、已排除清单（不要再验）
+
+| 候选 | 结论 | 证据 |
+| --- | --- | --- |
+| 复位类型（WDT0 / `0xff` 芯片软复位 / PSCI `SYSTEM_RESET`） | 排除 | run 6/7：三条路全 880，冷启动全 1000 |
+| monitor 被 `mtd list` 弄死 | 排除 | run 7 `zx psci` 前后逐字节相同 |
+| die 的易失特性寄存器 `0xa0/0xb0/0xc0` | 排除 | probe 前/后/`0xff` 后全是 `0x00` |
+| run 6 的 5 个 `-8` | 排除 | `invoke_psci_fn()` 依赖全局 `psci_method`，本 build 没有 `arm,psci` 节点 → 一直是 `PSCI_RET_DISABLED`；已改用 `zx_smc_call()`（`board/zte/sk-d840n/smc.S`） |
+| (b) always-on 域寄存器 | 排除 | rung D：`diff` `1 of 448`，`restore` 写回后仍 880 |
+| (c) BL1 读 NAND 的几何被我们改了 | 排除 | rung B 没跑 `mtd list`，spinand 从未 probe，仍 880 |
+| (e) 平台级限制 | 排除 | rung F：原厂 `nand read` 后 `reset` → 1000 |
+| (f) SPIFC 控制器从未被硬件复位 | 排除 | rung G：手工补 `reset_control_reset()` 边沿，仍 880 |
+| (g) SFC 引脚 / boot strap 复用 | 降级不验 | DT 整份无 `pinctrl` 属性（`grep -c pinctrl` = 0），且 rung F 原厂同样事务仍 1000 |
+| (i) 只写描述符就会毒化 | 排除 | H1c/H1e/H2d/H2e 都写了全套描述符，全 1000 |
+| 时钟门 / 分频 / `clk_set_rate` | 排除 | rung A 1000；H2c 把分频写回 `0x1b` 仍 880；H2d 走完 probe 仍 1000 |
+| `zx_sfc_probe()` 全流程 | 排除 | rung A2 1000；H2d 1000 |
+| 收尾方式（是否写 `TRIGGER=0`） | 排除 | H1c 不写、H1e/H2d/H2e 写，全 1000 |
+| 连续读 / cache / ECC / OOB 几何 | 排除 | 毒化与命令字无关（rung C） |
+| **填充字节 / `MODE`·`FORMAT` 编码** | **排除** | **H3：`MODE=0x06`/`FORMAT=0x1000`，与干净的 H2d 逐位相同，仍 880，且 ID 正确** |
+| **FIFO 只读 4 字节就收工** | **排除** | **H4a：手工读满 5 字节，仍 1000** |
+| **`zx_sfc_stop()` 的 ack 序列** | **排除** | **H4a：手工逐条复刻，仍 1000** |
+| **`ADDRESS` 写 0 / `wait_idle` / DM claim 路径** | **排除** | **H4a 写了 `ADDRESS`；`set_speed`/`set_mode` 是纯检查；A2 干净** |
+
+---
+
+## 九、可用命令（`0c9f41da`）
+
+| 命令 | 作用 |
+| --- | --- |
+| `zx sfc clk on` | 只做两个时钟门写 + 分频，打印 `lsp0+0x2c`；完全不碰 die |
+| `zx sfc bus` | `zx_sfc_probe()` 全流程；不碰 die。**会把 `lsp0+0x2c` 留在 `0x5b`（50 MHz）** |
+| `zx sfc dump` | 打印三个窗口（lsp0 `0x10D00000`–`0x10D000FF`、sfc `0x10D0F000`–`0x10D0F3FF`、topcrm `0x10E10000`–`0x10E1001FF`，共 448 dword） |
+| `zx sfc save` / `diff` / `restore` | 会话初快照 / 差异 / 写回（只写 lsp0 与 topcrm，SFC 窗口永不写） |
+| `zx nand raw on\|off` | 裸 die 访问开关，默认 off，标志在 `.data`，reset 后自动回 off |
+| `zx nand readid [0..2]` | `0x9f`，`(0,0)` / `(1,0)` / `(0,1)`；不带参数跑全部三种 |
+| `zx nand feat [reg]` | `0x0f`，默认 `0xa0`/`0xb0`/`0xc0` |
+| `zx nand setfeat reg val` | `0x1f` |
+| `zx nand reset` | `0xff` + 轮询 status |
+| `zx nand page n [len]` | `0x13`（行地址 = page）+ `0x03`（列地址 0），默认 2048 B |
+
+要点：每个 `zx nand` 操作前都会 `zx_nand_slave()` 探测 SFC 总线（等于把 A2 一起带上），
+结束时打印 SFC `CTRL`/`STATUS`。`zx nand raw on` 只是置一个 bool
+（`sysreset_zx279133.c:791`），没有 `spi_claim_bus`/`set_speed`/`set_mode`。
+
+H5 之后多两个 env 旋钮：`zx_pre_pio_ms`、`zx_pre_stop_ms`（默认 0）。
+
+---
+
+## 十、风险与禁止事项
+
+- **不读 `0x11000000`**（MMU 窗口外，`TTL_SessionE1.txt` 实测同步 abort）。
+  `0x10e10200` / `0x10d0f400` 在 device 映射内但从未验过，若 `md.l` 打
+  `Synchronous Abort` 就记下地址跳过，不要重试同一地址。
+- `zx sfc restore` 会写 lsp0 与 topcrm，用完立刻 reset，不要接着跑别的实验。
+- **手工实验必须先写 `mw.l 0x10d0f008 0x00000001`**（第七节 7.2）。
+- 手工 dump 描述符时用 `md.l 0x10d0f000 0xe`，**不要**用 `0x10`——`0x38` 是 FIFO，
+  多读一次就多一次手工侧独有的 FIFO 读。
+- `zx nand raw` 默认 off，忘开会被拒绝并提示，不会误发 die 流量。
+- **DDR 内容跨 WDT0 复位存活**：1000 MHz 回来时按任意键拿 `=>`，直接
+  `bootm 0x84000000#conf@133`（FIT sha256 校验通过）即可，不必重新 `loady`；
+  换了镜像才需要重发。
+- 880 MHz 挂死只能拔电冷启动（冷启动 100% 1000 MHz，flash 未被写）。
+- **H5 判读出来之前不要改 `drivers/spi/zx279133_sfc.c` 的时序、不要加 `pinctrl`、
+  不要动 OOB 几何。** 第六节那个填充字节补丁也要等 H5 之后单独提交。
+- `nand` 分支（`0xff` + WDT0）只是实验路径，**不要**写进正式复位流程。
+- 禁止自动提交（项目约定）。
+
+---
+
+## 十一、未决事项
+
+1. **H5 未跑**（第五节）。这是当前唯一阻塞项：一次重编 + 4 个 rung。
+2. **参数页 dump 仍未做**：`esmt.c` 里没有 `0x92` 条目（只有 `0x24`、`0x01,0x7f`、
+   `0x11,0x7f`、`0x51,0x7f`），我们落到的 `GD5F2GM7UExxG`
+   （`gigadevice.c:470-472`，OOB 128）与原厂 OOB 64 不一致，几何来源未定案 ——
+   **不要凭记忆改驱动**。原厂自己打的是 `OOB size: 64`。
+3. **880 与挂死是两件事，别混**：BL1 在 DDR init 之前就打 `pll init, cpu freq=880 MHz`，
+   挂死发生在 `crpm init ok` 之后（1000 MHz 的下一行是 `DDR3 8bit 1600 Mbps`）。
+   880 是「BL1 读到了错的配置」的指纹，不是 DDR 本身的问题。
+4. 连续读（`spinand_cont_read_enable()`，`mtd/nand/spi/core.c:226`）只在
+   `spinand_mtd_continuous_page_read()`（`core.c:783`）里用，probe 不碰，暂不涉及。
+5. 原厂读完 NAND 后 `lsp0+0x2c = 0x0000001b`（SFC 门是关的），
+   我们的 `zx_sfc_probe()` 会开成 `0x5b` 并留着。rung A 证明这不影响复位，
+   但**正式驱动是否应该在 probe 后把分频写回 1** 还没定 —— 等 H5 定案后一起看。
+6. 第六节的填充字节补丁要**单独**一个 commit，验收命令是 `zx nand readid 0`。
+
+---
+
+## 十二、日志索引
+
+| 文件 | 内容 |
+| --- | --- |
+| `docs/logs/TTL_Run8_A2.txt` | probe 无罪（1000） |
+| `docs/logs/TTL_Run8_B.txt` / `_B2.txt` | 三条 `0x9f` 毒化；SFC 窗口首次完整 dump |
+| `docs/logs/TTL_Run8_C.txt` | `0x13`+`0x03` 毒化；880/1000 两段 ROM banner 逐行相同 |
+| `docs/logs/TTL_Run8_D.txt` | 448 dword 快照/diff/restore 后仍 880 |
+| `docs/logs/TTL_Run8_F.txt` | 原厂对照组（1000）；SFC 窗口与 B2 逐字相同 |
+| `docs/logs/TTL_Run8_G.txt` | 补复位边沿后仍 880 |
+| `docs/logs/TTL_Run8_H1.txt` / `_H1b.txt` | ⚠️ 无效 rung（漏 `TRIGGER=1`），但反证了 arming 规则 |
+| `docs/logs/TTL_Run8_H1c.txt` / `_H1e.txt` | 手工全事务干净（1000），ID 正确 |
+| `docs/logs/TTL_Run8_H2.txt` | 三种 mode 的 ID 对照（`ff` vs `c8`），880 |
+| `docs/logs/TTL_Run8_H2b.txt` | 毒化时 diff 仍 `1 of 448` |
+| `docs/logs/TTL_Run8_H2c.txt` | probe + 分频写回 + 驱动事务 → 880（频率无罪） |
+| `docs/logs/TTL_Run8_H2d.txt` | probe + 分频写回 + 手工事务 → 1000（**关键一刀**） |
+| `docs/logs/TTL_Run8_H2e.txt` | H2d 复现，1000 |
+| `docs/logs/TTL_Run8_H3.txt` | **run 9**：驱动 mode 2 → ID 正确但 880（填充字节理论死亡） |
+| `docs/logs/H4a.txt` | **run 9**：手工复刻驱动全部非时序行为 → 1000（只剩时序） |
