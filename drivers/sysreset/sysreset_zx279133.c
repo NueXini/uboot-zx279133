@@ -104,6 +104,20 @@ static void zx_wdt_halt(struct zx_wdt_priv *priv)
 	readl(priv->base + ZX_WDT_LOCK);
 }
 
+/*
+ * Implemented by drivers/clk/clk_zx279133.c, which remembers the SFC clock
+ * divider the vendor firmware left behind.  The vendor first stage reads that
+ * field back on the next boot: with a divided SFC clock the SoC comes up at
+ * 880 MHz and stops right after "crpm init ok", before DDR init, so the field
+ * has to be restored before the reset route is taken.  The weak stub keeps
+ * this driver linkable when the clock provider is not built.
+ */
+int zx279133_sfc_clk_restore(void);
+__weak int zx279133_sfc_clk_restore(void)
+{
+	return 0;
+}
+
 /**
  * zx_wdt_arm() - load a timeout and start counting
  *
@@ -149,6 +163,11 @@ static int zx_wdt_request(struct udevice *dev, enum sysreset_t type)
 	 */
 	if (type != SYSRESET_COLD && type != SYSRESET_WARM)
 		return -EPROTONOSUPPORT;
+
+	/* Undo the SFC clock change before the vendor first stage sees it. */
+	ret = zx279133_sfc_clk_restore();
+	if (ret)
+		dev_warn(dev, "cannot restore the SFC clock (%d)\n", ret);
 
 	ret = zx_wdt_arm(dev, ZX_WDT_RESET_TICKS);
 	if (ret)
@@ -230,8 +249,15 @@ static int zx_wdt_probe(struct udevice *dev)
 
 	zx_wdt_halt(priv);
 
-	dev_info(dev, "route %#x:%#x, %d s\n", priv->rst_offset,
-		 priv->rst_mask, ZX_WDT_RESET_TIMEOUT_S);
+	/*
+	 * dev_info() is compiled out at CONFIG_LOGLEVEL=6: include/dm/device_compat.h
+	 * compares the level against the config, so 6 < 6 is false and the call
+	 * disappears.  This line is the only evidence that the reset route exists,
+	 * so print it unconditionally, in the same "ZX279133:" style as the board
+	 * hooks in board/zte/sk-d840n/sk-d840n.c.
+	 */
+	printf("ZX279133: reset route %#x:%#x, %d s\n", priv->rst_offset,
+	       priv->rst_mask, ZX_WDT_RESET_TIMEOUT_S);
 
 	return 0;
 }
