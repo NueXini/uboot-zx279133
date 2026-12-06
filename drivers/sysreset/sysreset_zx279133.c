@@ -486,6 +486,7 @@ static void zx_sfc_report_ctrl(void)
 static int zx_windows_setup(void)
 {
 	struct udevice *clkdev;
+	unsigned int i;
 	int ret;
 
 	ret = zx_sfc_clk_dev(&clkdev);
@@ -516,17 +517,48 @@ static int zx_windows_setup(void)
 		return -ENOENT;
 	}
 
+	/*
+	 * A syscon regmap rejects every offset outside its DT range by returning
+	 * -ERANGE, which is easy to miss because it carries no message of its
+	 * own.  Run 8's `zx sfc save` printed nothing at all and left the
+	 * snapshot invalid for exactly that reason: the topcrm node covered
+	 * 0x60 bytes while this command walks 0x200.  Clamp to what the DT
+	 * actually maps, and say so, instead of dying 344 dwords in.
+	 */
+	for (i = 0; i < ARRAY_SIZE(zx_windows); i++) {
+		struct zx_window *w = &zx_windows[i];
+		unsigned int mapped;
+
+		if (!w->map)
+			continue;
+
+		mapped = w->map->ranges[0].size / sizeof(u32);
+		if (mapped >= w->dwords)
+			continue;
+
+		printf("ZX279133: %s window is %u dwords in the DT, expected %u\n",
+		       w->name, mapped, w->dwords);
+		w->dwords = mapped;
+	}
+
 	return 0;
 }
 
 static int zx_window_read(const struct zx_window *w, u32 off, u32 *val)
 {
-	if (w->map)
-		return regmap_read(w->map, off, val);
+	int ret;
 
-	*val = readl(w->base + off);
+	if (w->map) {
+		ret = regmap_read(w->map, off, val);
+	} else {
+		*val = readl(w->base + off);
+		ret = 0;
+	}
 
-	return 0;
+	if (ret)
+		printf("ZX279133: %s+%#04x unreadable (%d)\n", w->name, off, ret);
+
+	return ret;
 }
 
 static int zx_window_write(const struct zx_window *w, u32 off, u32 val)
@@ -551,11 +583,8 @@ static int zx_windows_dump(void)
 
 		for (d = 0; d < w->dwords; d++) {
 			ret = zx_window_read(w, d * 4, &val);
-			if (ret) {
-				printf("ZX279133: %s+%#04x unreadable (%d)\n",
-				       w->name, d * 4, ret);
+			if (ret)
 				return ret;
-			}
 
 			if (!(d % 4))
 				printf("ZX279133: %s+%04x:", w->name, d * 4);
@@ -582,8 +611,11 @@ static int zx_windows_save(void)
 
 		for (d = 0; d < w->dwords; d++) {
 			ret = zx_window_read(w, d * 4, &val);
-			if (ret)
+			if (ret) {
+				printf("ZX279133: snapshot aborted after %u dwords\n",
+				       n);
 				return ret;
+			}
 			zx_snapshot[n++] = val;
 		}
 	}
