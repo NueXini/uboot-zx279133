@@ -13,6 +13,7 @@
  * reset request, so a long vendor read can never be interrupted by it.
  */
 
+#include <command.h>
 #include <dm.h>
 #include <dm/device_compat.h>
 #include <dm/read.h>
@@ -32,6 +33,9 @@
 #include <linux/mtd/spinand.h>
 #include <linux/psci.h>
 #include <linux/string.h>
+
+/* drivers/mtd/nand/spi/core.c, selected by CONFIG_MTD_SPI_NAND. */
+extern U_BOOT_DRIVER(spinand);
 
 #define ZX_WDT_CONFIG			0x04
 #define ZX_WDT_LOAD			0x08
@@ -157,26 +161,65 @@ static int zx_wdt_arm(struct udevice *dev, u32 ticks)
  * Errors are reported but never abort a reset attempt: a chip that cannot be
  * reached must not keep the SoC running.
  */
-static void zx_nand_soft_reset(struct udevice *dev)
+static struct spinand_device *zx_spinand(void)
 {
-	struct spi_mem_op op = SPINAND_RESET_1S_0_0_OP;
-	struct spi_slave *slave;
 	struct udevice *flash;
 	int ret;
 
-	ret = uclass_first_device_err(UCLASS_SPI_FLASH, &flash);
+	/*
+	 * The spinand driver registers an MTD device (driver name "spi_nand"),
+	 * not a SPI flash device, so asking for UCLASS_SPI_FLASH can never find
+	 * it.  That is what made the run 5 `nand` branch report -96 and fall
+	 * back to a plain watchdog reset: the 880 MHz it produced says nothing
+	 * about the die.
+	 *
+	 * Probing here is deliberate.  The registers are only reachable through
+	 * this device, and `mtd list` probes it anyway.
+	 */
+	ret = uclass_get_device_by_driver(UCLASS_MTD, DM_DRIVER_GET(spinand),
+					  &flash);
 	if (ret) {
-		printf("ZX279133: no SPI-NAND device to reset (%d)\n", ret);
-		return;
+		printf("ZX279133: no SPI-NAND device (%d)\n", ret);
+		return NULL;
 	}
 
-	slave = dev_get_parent_priv(flash);
-	if (!slave) {
-		printf("ZX279133: SPI-NAND device has no SPI slave\n");
-		return;
+	return dev_get_priv(flash);
+}
+
+/* The volatile registers that survive a SoC reset, in read order. */
+static const u8 zx_nand_regs[] = { REG_BLOCK_LOCK, REG_CFG, REG_STATUS };
+
+static int zx_nand_read_regs(struct spinand_device *spinand, u8 *regs)
+{
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(zx_nand_regs); i++) {
+		ret = spinand_read_reg_op(spinand, zx_nand_regs[i], &regs[i]);
+		if (ret)
+			return ret;
 	}
 
-	ret = spi_mem_exec_op(slave, &op);
+	return 0;
+}
+
+static void zx_nand_print_regs(const char *when, const u8 *regs)
+{
+	printf("ZX279133: SPI-NAND regs %s: lock 0x%02x cfg 0x%02x status 0x%02x\n",
+	       when, regs[0], regs[1], regs[2]);
+}
+
+static void zx_nand_soft_reset(void)
+{
+	struct spi_mem_op op = SPINAND_RESET_1S_0_0_OP;
+	struct spinand_device *spinand = zx_spinand();
+	u8 regs[ARRAY_SIZE(zx_nand_regs)];
+	int ret;
+
+	if (!spinand)
+		return;
+
+	ret = spi_mem_exec_op(spinand->slave, &op);
 	if (ret) {
 		printf("ZX279133: SPI-NAND soft reset failed (%d)\n", ret);
 		return;
@@ -186,7 +229,95 @@ static void zx_nand_soft_reset(struct udevice *dev)
 	mdelay(1);
 
 	printf("ZX279133: SPI-NAND soft reset sent\n");
+
+	ret = zx_nand_read_regs(spinand, regs);
+	if (ret)
+		printf("ZX279133: SPI-NAND registers unreadable (%d)\n", ret);
+	else
+		zx_nand_print_regs("after 0xff", regs);
 }
+
+/*
+ * `zx nandfeat` is the read-only half of the same experiment: it shows what
+ * the die was left in and can put it back without resetting the SoC.  The
+ * registers are printed rather than just compared, because the interesting
+ * values are the ones no datasheet default predicts, e.g. whether the probe
+ * turned the block lock or the OTP bit on.
+ */
+static u8 zx_nand_saved[ARRAY_SIZE(zx_nand_regs)];
+static bool zx_nand_saved_valid;
+
+static int do_zx_nandfeat(struct cmd_tbl *cmdtp, int flag, int argc,
+			  char *const argv[])
+{
+	struct spinand_device *spinand = zx_spinand();
+	const char *what = argc > 1 ? argv[1] : "show";
+	u8 regs[ARRAY_SIZE(zx_nand_regs)];
+	int ret;
+
+	if (!spinand)
+		return CMD_RET_FAILURE;
+
+	if (!strcmp(what, "show")) {
+		ret = zx_nand_read_regs(spinand, regs);
+		if (ret)
+			goto fail;
+		zx_nand_print_regs("now", regs);
+		return CMD_RET_SUCCESS;
+	}
+
+	if (!strcmp(what, "save")) {
+		ret = zx_nand_read_regs(spinand, zx_nand_saved);
+		if (ret)
+			goto fail;
+		zx_nand_saved_valid = true;
+		zx_nand_print_regs("saved", zx_nand_saved);
+		return CMD_RET_SUCCESS;
+	}
+
+	if (!strcmp(what, "restore")) {
+		if (!zx_nand_saved_valid) {
+			printf("ZX279133: nothing saved, run `zx nandfeat save` first\n");
+			return CMD_RET_FAILURE;
+		}
+
+		/* The status register is read-only; lock and config go back. */
+		ret = spinand_write_reg_op(spinand, REG_BLOCK_LOCK,
+					   zx_nand_saved[0]);
+		if (!ret)
+			ret = spinand_write_reg_op(spinand, REG_CFG,
+						   zx_nand_saved[1]);
+		if (ret)
+			goto fail;
+
+		ret = zx_nand_read_regs(spinand, regs);
+		if (ret)
+			goto fail;
+		zx_nand_print_regs("restored", regs);
+		return CMD_RET_SUCCESS;
+	}
+
+	if (!strcmp(what, "reset")) {
+		zx_nand_soft_reset();
+		return CMD_RET_SUCCESS;
+	}
+
+	return CMD_RET_USAGE;
+
+fail:
+	printf("ZX279133: SPI-NAND register access failed (%d)\n", ret);
+	return CMD_RET_FAILURE;
+}
+
+U_BOOT_LONGHELP(zx,
+	"nandfeat [show|save|restore|reset] - inspect or clean the SPI-NAND die\n"
+	"    show     print block lock (0xa0), config (0xb0), status (0xc0)\n"
+	"    save     remember the three registers\n"
+	"    restore  write the remembered block lock and config back\n"
+	"    reset    send a soft reset (0xff) and print the registers again\n");
+
+U_BOOT_CMD_WITH_SUBCMDS(zx, "ZX279133 board commands", zx_help_text,
+			U_BOOT_SUBCMD_MKENT(nandfeat, 2, 0, do_zx_nandfeat));
 
 /*
  * Reset through the firmware above us, bypassing WDT0 entirely.
@@ -194,14 +325,42 @@ static void zx_nand_soft_reset(struct udevice *dev)
  * This separates "the watchdog reset leaves something behind" from "the SoC
  * needs a firmware-level reset": if PSCI brings the board back at 1000 MHz,
  * the fault is in what WDT0 does not reset, not in what this stage touched.
- * psci_sys_reset() does not return unless the call failed.
+ *
+ * Run 5 showed that the vendor monitor answers PSCI_VERSION (v1.0) but
+ * returns from SYSTEM_RESET instead of resetting, so psci_sys_reset() cannot
+ * serve as the reset path: it reports "System reset not supported on this
+ * platform" and leaves the board at our prompt.  Call the conduit directly and
+ * print every raw return value instead; a "returned" line is then proof that
+ * no reset happened, and the board says which call, if any, is implemented.
  */
 static int zx_psci_reset(enum sysreset_t type)
 {
 #if IS_ENABLED(CONFIG_ARM_PSCI_FW)
-	printf("ZX279133: reset through PSCI\n");
-	psci_sys_reset(type);
-	printf("ZX279133: PSCI reset returned without resetting\n");
+	unsigned long ret;
+
+	printf("ZX279133: reset through PSCI (sysreset type %d)\n", type);
+
+	ret = invoke_psci_fn(PSCI_0_2_FN_PSCI_VERSION, 0, 0, 0);
+	printf("ZX279133: PSCI_VERSION returned %#lx\n", ret);
+
+	ret = invoke_psci_fn(PSCI_1_0_FN_PSCI_FEATURES,
+			     PSCI_1_1_FN_SYSTEM_RESET2, 0, 0);
+	printf("ZX279133: PSCI_FEATURES(SYSTEM_RESET2) returned %#lx\n", ret);
+
+	printf("ZX279133: calling PSCI SYSTEM_RESET\n");
+	ret = invoke_psci_fn(PSCI_0_2_FN_SYSTEM_RESET, 0, 0, 0);
+	printf("ZX279133: PSCI SYSTEM_RESET returned %#lx\n", ret);
+
+	/* reset_type[31] = 0 (architectural), [30:0] = 1 (SYSTEM_COLD_RESET) */
+	printf("ZX279133: calling PSCI SYSTEM_RESET2 (cold)\n");
+	ret = invoke_psci_fn(PSCI_1_1_FN_SYSTEM_RESET2, 1, 0, 0);
+	printf("ZX279133: PSCI SYSTEM_RESET2(cold) returned %#lx\n", ret);
+
+	printf("ZX279133: calling PSCI SYSTEM_RESET2 (warm)\n");
+	ret = invoke_psci_fn(PSCI_1_1_FN_SYSTEM_RESET2, 0, 0, 0);
+	printf("ZX279133: PSCI SYSTEM_RESET2(warm) returned %#lx\n", ret);
+
+	printf("ZX279133: PSCI reset unavailable, the monitor answered every call\n");
 #else
 	printf("ZX279133: PSCI reset unavailable, CONFIG_ARM_PSCI_FW is off\n");
 #endif
@@ -271,7 +430,7 @@ static int zx_wdt_request(struct udevice *dev, enum sysreset_t type)
 	       zx_reset_method_names[method]);
 
 	if (method == ZX_RESET_NAND)
-		zx_nand_soft_reset(dev);
+		zx_nand_soft_reset();
 
 	ret = zx_wdt_arm(dev, ZX_WDT_RESET_TICKS);
 	if (ret)
