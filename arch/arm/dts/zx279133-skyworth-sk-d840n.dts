@@ -137,22 +137,14 @@
 			clocks = <&lsp0 0>, <&lsp0 1>;
 			clock-names = "pclk", "wclk";
 			zte,spi-chipselect = <&lsp0_syscon 0x2c 0x20000000>;
-			/*
-			 * Ask for the rate the firmware left behind, so the clock provider
-			 * never rewrites the divider field.  A divided SFC clock makes the
-			 * vendor first stage come up at 880 MHz and stop right after
-			 * "crpm init ok", before DDR init; see P0-C problem 6 in
-			 * docs/HANDOFF-p0c-run4.md.
-			 */
-			spi-max-frequency = <100000000>;
+			spi-max-frequency = <50000000>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 
 			flash@0 {
 				compatible = "spi-nand";
 				reg = <0>;
-				/* Not below the bus rate, or zx_sfc_set_speed() returns -ERANGE. */
-				spi-max-frequency = <100000000>;
+				spi-max-frequency = <50000000>;
 				spi-tx-bus-width = <1>;
 				spi-rx-bus-width = <1>;
 				partitions {

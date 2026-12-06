@@ -16,17 +16,6 @@ struct zx279133_clk_priv {
 	struct regmap *top;
 };
 
-/*
- * The divider the vendor firmware left behind, captured on probe before any op
- * here can rewrite it.  Nothing in this stage reads it back, but the vendor
- * first stage does: once the field has been written, the next boot reports
- * 880 MHz and stops right after "crpm init ok", before DDR init.  Keeping the
- * inherited value lets the reset path put it back; see
- * zx279133_sfc_clk_restore().
- */
-static struct regmap *sfc_inherited_lsp;
-static u32 sfc_inherited_div;
-
 static int zx_clk_request(struct clk *clk)
 {
 	return clk->id > 1 ? -EINVAL : 0;
@@ -79,42 +68,9 @@ static int zx_clk_enable(struct clk *clk)
 				 BIT(clk->id) | BIT(4), BIT(clk->id) | BIT(4));
 }
 
-/*
- * Declared here as well as in drivers/sysreset/sysreset_zx279133.c, which
- * carries the weak stub used when this driver is not built.
- */
-int zx279133_sfc_clk_restore(void);
-
-/**
- * zx279133_sfc_clk_restore() - put the inherited SFC divider back
- *
- * Return: 0 when the field already holds the inherited value (the usual case,
- * because spi-max-frequency now asks for the inherited rate), negative errno
- * on a register access failure.
- */
-int zx279133_sfc_clk_restore(void)
-{
-	u32 value;
-	int ret;
-
-	if (!sfc_inherited_lsp)
-		return 0;
-
-	ret = regmap_read(sfc_inherited_lsp, SFC_CTRL, &value);
-	if (ret)
-		return ret;
-	if ((value & SFC_DIV_MASK) == sfc_inherited_div)
-		return 0;
-
-	return regmap_update_bits(sfc_inherited_lsp, SFC_CTRL, SFC_DIV_MASK,
-				  sfc_inherited_div);
-}
-
 static int zx_clk_probe(struct udevice *dev)
 {
 	struct zx279133_clk_priv *priv = dev_get_priv(dev);
-	u32 value;
-	int ret;
 
 	priv->lsp = syscon_regmap_lookup_by_phandle(dev, "zte,lsp0");
 	if (IS_ERR(priv->lsp))
@@ -122,14 +78,6 @@ static int zx_clk_probe(struct udevice *dev)
 	priv->top = syscon_regmap_lookup_by_phandle(dev, "zte,topcrm");
 	if (IS_ERR(priv->top))
 		return PTR_ERR(priv->top);
-
-	/* Capture the divider before any op can rewrite it. */
-	ret = regmap_read(priv->lsp, SFC_CTRL, &value);
-	if (ret)
-		return ret;
-	sfc_inherited_div = value & SFC_DIV_MASK;
-	sfc_inherited_lsp = priv->lsp;
-
 	return 0;
 }
 
