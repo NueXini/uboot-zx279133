@@ -1,0 +1,227 @@
+/ # grep -c processor /proc/cpuinfo
+2
+/ # dmesg | grep -i psci
+psci: probing for conduit method from DT.
+psci: PSCIv1.0 detected in firmware.
+psci: Using standard PSCI v0.2 function IDs
+psci: Trusted OS migration not required
+psci: SMC Calling Convention v1.0
+/ # cat /proc/iomem
+00600060-00600063 : Spimode
+0060006c-0060006f : Spimode
+10d0d000-10d0dfff : serial@10d0d000
+  10d0d000-10d0dfff : serial@10d0d000
+10d10000-10d1003f : gpio@10d10000
+10d10040-10d1007f : gpio@10d10040
+10d10080-10d100bf : gpio@10d10080
+10d100c0-10d100ff : gpio@10d100c0
+10d10100-10d1013f : gpio@10d10100
+10e10060-10e10063 : toprst@10e10060
+10e10070-10e10077 : localrst@10e10070
+10e20000-10e20fff : pinctrl@10e20000
+10e70000-10e7ffff : pvt@10e70000
+14f01000-14f01fff : mdio@14f01000
+14f02000-14f02fff : mdio@14f02000
+14f03000-14f03fff : i2c@14f03000
+14f06000-14f06fff : ssp@0x14f06000
+14f09000-14f09fff : wdt@14f09000
+14f0a000-14f0afff : wdt@14f0a000
+14f0b000-14f0bfff : wdt@14f0b000
+14f0c000-14f0cfff : wdt@14f0c000
+14f10000-14f10fff : pwm@14f10000
+14f11000-14f11fff : efuse@14f11000
+15008000-1500bfff : usb3@15008000
+15010000-15013fff : usb3@15010000
+15200000-15201fff : Csr
+15202000-15203fff : Csr
+1f000000-1f3fffff : Dbi
+1f400000-1f7fffff : Dbi
+80000000-9fffffff : System RAM
+  80080000-8098ffff : Kernel code
+  80990000-80a2ffff : reserved
+  80a30000-80b22fff : Kernel data
+  80b23000-83d68fff : reserved
+  83d69000-83daafff : reserved
+  83dab000-845aafff : reserved
+  845ad000-846ccfff : reserved
+  91000000-92ffffff : reserved
+  9e201000-9effbfff : reserved
+  9f6de000-9f6ebfff : reserved
+/ # dmesg | grep -i -E "reserved|memblock|se"
+zx_resv_mem: base 0x0000000080b23000 vbase 0xffffffc000b23000 size 0x3245000
+OF: reserved mem: initialized node pon_rsvmem, compatible id zxic,resv-memory
+  DMA32 zone: 2048 pages used for memmap
+  DMA32 zone: 0 pages reserved
+Memory: 405172K/524288K available (6846K kernel code, 506K rwdata, 2380K rodata, 640K init, 441K bss, 119116K reserved, 0K cma-reserved)
+GICv3: Distributor has no Range Selector support
+clk_common: func of_zx_clk_parse_pll nr rate is 11
+clk_common: pll_2000m_clk:no paticular pll-enable-register, use default cfg reg
+Security Framework initialized
+ASID allocator initialised with 32768 entries
+smp: Bringing up secondary CPUs ...
+CPU1: Booted secondary processor 0x0000000001 [0x410fd034]
+Serial: AMBA PL011 UART driver
+zx reset init
+zx2967-reset 10e10060.toprst: reset controller cnt:32
+zx2967-reset 10e10070.localrst: reset controller cnt:64
+10d0d000.serial: ttyAMA0 at MMIO 0x10d0d000 (irq = 16, base_baud = 0) is a PL011 rev1
+zte-msi 1f400000.msi: dbi_base : 0xffffff8009400000
+zx-efuse 14f11000.efuse: efuse init ok, clock rate = 25000000
+Initialise system trusted keyrings
+workingset: timestamp_bits=46 max_order=17 bucket_order=0
+Asymmetric key parser 'x509' registered
+interval tree insert/remove
+interval tree search
+spi spi0.0: zx_spi_setup: mode 0, 8 bpw, 500000 hz
+zx_spi 14f06000.ssp: set rate to 961539
+zx-spifc 10d0f000.spifc: spifc rate is set to 125000000
+zx_mdio 14f01000.mdio: mdio not set pins
+zx_axi_tdm_setup
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f25108 link up val = 0x0
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f25108 link up val = 0x1
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f25108 link up val = 0x0
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f25108 link up val = 0x1
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f25108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f29108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f29108 link up val = 0x1
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f29108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f29108 link up val = 0x1
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f29108 link up val = 0x0
+zx_pvt_sensor_cln22ulp 10e70000.pvt: Enabled with temp 0x166
+zx_pvt_sensor_cln22ulp 10e70000.pvt: probe ok, clock rate: 1190477
+zx_wdt 14f09000.wdt: zxwdt[0]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0a000.wdt: zxwdt[1]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0b000.wdt: zxwdt[2]: heartbeat 8 sec, clock 2048
+zx_wdt 14f0c000.wdt: zxwdt[3]: heartbeat 8 sec, clock 2048
+leds DTS probe by vid, successed
+[pon_gpio_init] Failed to get rtl8367s reset gpio signal
+[zxic_e8_en_init] g_zxic_e8_en is set to 0
+[up_mode_global_init] g_epon_open_high=1 use default!
+[zx_set_upmode_info] g_UpModeInfo=0x40 g_up_mode=0x40 g_is_auto_ponmode=0 g_lanup_port=0 g_wlanup_port=0 g_wan_port=0
+[switch_chip_type_init] switch_chip_type is set to 0
+[mdio_8226_id_get] mdio_8226_id is set to 1
+[mdio_8367s_id_get] mdio_8367s_id is set to 0
+dynamic partitions parse
+0x000004c00000-0x000005400000 : "usercfg"
+usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb1: SerialNumber: 15008000.usb3
+usb usb2: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb2: SerialNumber: 15008000.usb3
+usb usb3: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb3: SerialNumber: 15010000.usb3
+usb usb4: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb4: SerialNumber: 15010000.usb3
+usbcore: registered new interface driver usbserial_generic
+usbserial: USB Serial support registered for generic
+usbserial: USB Serial support registered for cp210x
+usbserial: USB Serial support registered for pl2303
+Segment Routing with IPv6
+keys DTS probe by vid, successed
+Freeing unused kernel memory: 640K
+zx_sec_init
+[bspdriver] kernel offset: 0x200000, active partion: 0
+[bspdriver] no sec mode, read mtd.
+start i2c_1 setup.
+start i2c_0 setup.
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+bspdriver select mode is MCU.
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+zx_timer0_irq_base_of_init: ==========1>g_timer0_irq=0
+zx_timer0_irq_base_of_init: ==========>g_timer0_irq=14,timer0_base=0xffffff8008c8d000
+sys_ctrl_base is 0xffffff8008c9d000
+top_crm_base is 0xffffff80093e0000
+pin_mux_base is 0xffffff8008ca5000
+efuse_base is 0xffffff8008cee000
+pon_base is 0xffffff800e000000
+pps_base is 0xffffff8010000000
+nppt_base is 0xffffff8012000000
+rgmii_base is 0xffffff8009900000
+pon_serdes_base is 0xffffff8009820000
+pon_serdes_pll_base is 0xffffff8009840000
+uni_serdes_base is 0xffffff800a100000
+pcu_base is 0xffffff8009860000
+gephy_apb_base is 0xffffff800d000000
+zx_pon_irq_base_of_init: idm_ddr_phy_start 0x80b23000, idm_ddr_size 0xee5000
+xmac0_pcs_base is 0xffffff8014000000
+[zx_pon_irq_base_of_init] hol not enable
+pon serdes init succeed
+reset val =0xffffffef
+reset val =0x7fffffef
+init gephy apb base
+reset val =0xfffffffe
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x0
+sopc send enable ,mac = 0x0
+reset val =0xfffffffd
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x1
+sopc send enable ,mac = 0x1
+reset val =0xfffffffb
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x2
+sopc send enable ,mac = 0x2
+reset val =0xfffffff7
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x3
+sopc send enable ,mac = 0x3
+0 serdes option is 0
+xmac0 is used
+1 idm_ddr_base is 0000000032bce42a, phy addr is 0x80b23000
+ddr size(0xee5000), idm used(0xee5000)
+pp_bppe_pool_init:  BPPE_PA_BASE = 0x81a08000
+pp_bppe_pool_init: bppe_va_addr =0x000000007b77991f, BPPE_PA_BASE = 0x81a08000
+user table init success.
+ipsec init enter
+ipsec hardware driver will not init because the devicetree of ipsec is unavailable.
+pon_sta_filter_oam_omci_cfg_set enter
+pon_sta_filter_oam_omci_cfg_set end
+[se_eram_table_check_out_of_depth] cur_bit_offset(8192) is out of range
+[se_eram_table_get_by_sdt_info] para error
+[se_eram_table_check_out_of_depth] cur_bit_offset(8192) is out of range
+[se_eram_table_set_by_sdt_info] para error
+[port_attr_def_route_mode_en_set] port(64) set table “#_attr_name”(0) fail
+[tm_port_route_mode_set] set fail
+[yqs]set cpu queue rate limit to 4000pps
+[SW][sw_init_switch] reg ipsec up hff
+[zxic_api_sw_upmode_set]input:upModeInfo is 0x40,new_upmode is 0x40,new_lanup_port is 0 new_wlanup_port is 0
+[zxic_api_sw_upmode_set] done
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+Optical select UX3361 mode is MCU.
+voip_codec: module PLT section(s) missing
+P_2833: Setup 0
+DSP device setup OK!
+bob chip select is UX3361.
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+bob select UX3361 mode is MCU.
+11930:23:26 [KIGMPSNP][Error] [br_multicast_se(2800)br_config_mc_pa] dev_get_by_name error !
+ethdrv_dev_ioctl  ,brdev_set.port_id 0 ,brdev_set.name eth0 ,brdev_set.flag 0
+ethdrv_dev_ioctl  ,brdev_set.port_id 1 ,brdev_set.name eth1 ,brdev_set.flag 0
+ethdrv_dev_ioctl  ,brdev_set.port_id 2 ,brdev_set.name eth2 ,brdev_set.flag 0
+ethdrv_dev_ioctl  ,brdev_set.port_id 3 ,brdev_set.name eth3 ,brdev_set.flag 0
+[outerphy_set_enable]output:port=4,enable=1.
+enter outerphy_set_linkmode.port=4,autoEn=1.speed=1.duplex=1.
+ [672  set_portlocate_enable]  g_dhcp_PortLocate=1
+[usr_line_si][USLPUT0]SLC:User SLIC Driver Siliconlab V3.0.0 Init Finish.
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+net_ratelimit: 6 callbacks suppressed
+net_ratelimit: 5 callbacks suppressed
+/ # dmesg | grep -i -E "watchdog|wdt"
+(485):create proc files for watchdog!!!
+(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f09000.wdt: zxwdt[0]: heartbeat 8 sec, clock 2048
+(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0a000.wdt: zxwdt[1]: heartbeat 8 sec, clock 2048
+(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0b000.wdt: zxwdt[2]: heartbeat 8 sec, clock 2048
+(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0c000.wdt: zxwdt[3]: heartbeat 8 sec, clock 2048
+/ #

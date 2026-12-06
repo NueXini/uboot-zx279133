@@ -1,0 +1,201 @@
+�0@�
+SPI NAND
+start read bootloader
+non secure boot
+Jump
+
+enter bootloader...
+pll init, cpu freq=1000 MHz
+
+crpm init ok
+DDR3 8bit 1600 Mbps
+DDR3 size 0x20000000=512MiB
+
+ddr init ok
+
+
+U-Boot 2021.01-svn308776 (Apr 17 2025 - 16:09:35 +0800)
+
+CPU  : ZX279133@A53x2,1000MHZ
+Model: ZTE 133
+DRAM:  512 MiB
+Relocation Offset is: 17f3c000, fdt_blob: 0x9f6efd40
+clk_register: failed to get sd_wclk_mux device (parent of sd_wclk_div), idx = 0
+clk_register: failed to get nand_xclk device (parent of nand_wclk), idx = 1
+clk_register: failed to get clk1376m_div device (parent of pon_core_clk_mux), idx = 2
+clk_register: failed to get clk40m device (parent of pcie_25m_mux), idx = 3
+clk_register: failed to get pon_tm_aclk device (parent of tzc400_pon_aclk), idx = 4
+vid is [5]
+leds DTS probe by vid, successed
+Disable watchdog.
+el=3
+NAND:  zs->cs_regmap 0000000000000000
+zx_sfc_probe: enter
+zx_sfc_probe: done
+spi_nand spi-flash@0: READ ID data: c8-92-c8, GigaDevice/Esmt SPI NAND was found.
+spi_nand spi-flash@0: 256 MiB, block size: 128 KiB, page size: 2048, OOB size: 64
+spinand name:spi-nand0
+Creating 15 MTD partitions on "spi-nand0":
+0 MiB
+Loading Environment from NAND... OK
+In:    serial
+Out:   serial
+Err:   serial
+clk_pll env is not setted, core clk won't change
+read partition others
+Size not on a page boundary (0x800), rounding to 0x800
+Reading 2048 byte(s) (1 page(s)) at offset 0x00580000
+[ERROR] SOFT VID(0x13300005) set failed, please set it again!
+vid is [5]
+enter outerphy info init!
+get board_info_id by fdt,the phy_id is 0x5
+Net:   rx data disable
+The initial value of mdio_8226_id is 1.
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+mdio_miiphy_initialize ok
+enter gpon pon pll cfg
+mode_xgpon_nsyn_cfg_133
+com_pll_lock_ready
+rx los =0 rx data in
+cdr_lock_ready
+pon serdes init succeed
+[get_dts_bosa_and_switch_ponmode_info] bosa_and_switch_ponmode_info=0x5200040.
+[zx_pon_mode_init] switch_ponmode=0x40,multi_bosa_en=0x0,bosa_type=0x2.
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=skyregioncode value=0 tmp=0x00000000
+[zx_pon_mode_init]regioncode = 0
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=factoryrestore value=0 tmp=0x00000000
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=UpModeInfo value=64 tmp=0x00000040
+[up_mode_get] UpModeInfo=0x40 ponmode_auto_en=0 upmode=0x40 lan_up_port=0 wlan_up_port=0
+[up_mode_check_verify] upmode=0x40 ponmode_auto_en=0 lan_up_port=0 wlan_up_port=0
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=UpModeInfo value=64 tmp=0x00000040
+[modify_bootargs_UpModeInfo] UpModeInfo_str=UpModeInfo=0x00000040
+eth0
+Hit any key to stop autoboot:  0
+=> loady 0x84000000
+## Ready for binary (ymodem) download to 0x84000000 at 115200 bps...
+CCxyzModem - CRC mode, 1(SOH)/451(STX)/0(CAN) packets, 3 retries
+## Total Size      = 0x00070b78 = 461688 Bytes
+=> crc32 0x84000000 0x70b78
+crc32 for 84000000 ... 84070b77 ==> e548a466
+=> bootm 0x84000000#conf@133
+## Loading kernel from FIT Image at 84000000 ...
+   Using 'conf@133' configuration
+   Trying 'kernel' kernel subimage
+     Description:  U-Boot with ARM64 Linux image header
+     Type:         Kernel Image
+     Compression:  uncompressed
+     Data Start:   0x840000f0
+     Data Size:    452776 Bytes = 442.2 KiB
+     Architecture: AArch64
+     OS:           Linux
+     Load Address: 0x86000000
+     Entry Point:  0x86000000
+     Hash algo:    sha256
+     Hash value:   0ec76da1f99da1f94d8f52bc31c39e5a6ac735151c9ddadc409668a3cef19720
+   Verifying Hash Integrity ... sha256+ OK
+## Loading fdt from FIT Image at 84000000 ...
+   Using 'conf@133' configuration
+   Trying 'fdt' fdt subimage
+     Description:  SK-D840N second-stage device tree
+     Type:         Flat Device Tree
+     Compression:  uncompressed
+     Data Start:   0x8406eaa0
+     Data Size:    7872 Bytes = 7.7 KiB
+     Architecture: AArch64
+     Hash algo:    sha256
+     Hash value:   1f05ce40273b26ce62fba32263d2acc000715164f92405faa95225142777c4e5
+   Verifying Hash Integrity ... sha256+ OK
+   Booting using the fdt blob at 0x8406eaa0
+   Loading Kernel Image
+NOTICE: reserving fdt memory region failed (addr=9ff70000 size=90000) [This NOTICE can be IGNORED, because the current operation is not necessary]
+   Loading Device Tree to 000000009f6e9000, end 000000009f6edebf ... OK
+Unable to update property /soc/bdinfo:vid_list, err=FDT_ERR_NOTFOUND
+ft_board_setup
+ft_fixup_flash spi-nand0
+ft_fixup_flash-spinand
+
+Starting kernel ...
+
+CPU0: Set slave cpu addr = 0x00211A8C
+SLAVECPU: Cpu = 00000001 online successfully in psci!
+init psci ok!!
+
+
+U-Boot 2026.07-g0c9f41da4970 (Dec 06 2026 - 05:46:50 +0000)
+
+CPU:   ZTE ZX279133 (vendor-initialized second stage)
+Model: Skyworth SK-D840N (RAM second stage)
+DRAM:  512 MiB
+Core:  19 devices, 14 uclasses, devicetree: separate
+MMC:
+Loading Environment from nowhere... OK
+In:    serial@10d0d000
+Out:   serial@10d0d000
+Err:   serial@10d0d000
+ZX279133: started at EL1
+ZX279133: probing PSCI_VERSION via SMC
+ZX279133: PSCI v1.0 above us
+SK-D840N> zx sfc save
+ZX279133: snapshot saved, 448 dwords
+SK-D840N> mtd list
+List of MTD devices:
+* spi-nand0
+  - device: flash@0
+  - parent: spi@10d0f000
+  - driver: spi_nand
+  - path: /soc/spi@10d0f000/flash@0
+  - type: NAND flash
+  - block size: 0x20000 bytes
+  - min I/O: 0x800 bytes
+  - OOB size: 128 bytes
+  - OOB available: 63 bytes
+  - ECC strength: 8 bits
+  - ECC step size: 512 bytes
+  - bitflip threshold: 6 bits
+  - 0x000000000000-0x000010000000 : "spi-nand0"
+          - 0x000000000000-0x000000200000 : "boot"
+          - 0x000000200000-0x000002200000 : "kernel0"
+          - 0x000002200000-0x000004200000 : "kernel1"
+          - 0x000004200000-0x000004800000 : "others"
+          - 0x000004800000-0x000004c00000 : "parameter tags"
+          - 0x000004c00000-0x000005400000 : "usercfg"
+          - 0x000005400000-0x000005800000 : "middleware"
+          - 0x000005800000-0x000005c00000 : "wlan"
+          - 0x000005c00000-0x000005e00000 : "phoneapp0"
+          - 0x000005e00000-0x000006000000 : "phoneapp1"
+          - 0x000006000000-0x000007e00000 : "osgi0"
+          - 0x000007e00000-0x000009c00000 : "osgi1"
+          - 0x000009c00000-0x00000fc00000 : "plugin_data"
+          - 0x00000fc00000-0x000010000000 : "awifi"
+SK-D840N> zx sfc diff
+ZX279133: lsp0+0x2c: saved 0000001b, now 0000005b
+ZX279133: 1 of 448 dwords differ from the snapshot
+SK-D840N> zx sfc restore
+ZX279133: lsp0+0x2c: 0000005b -> 0000001b (read back 0000001b)
+ZX279133: restore wrote 1 registers, skipped 0
+SK-D840N> reset
+resetting ...
+ZX279133: reset route 0x0:0x10, 1 s
+ZX279133: reset through WDT0 (wdt)
+
+SPI NAND
+start read bootloader
+non secure boot
+Jump
+
+enter bootloader...
+pll init, cpu freq=880 MHz
+
+crpm init ok
+

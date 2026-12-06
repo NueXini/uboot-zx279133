@@ -1,0 +1,1716 @@
+
+SPI NAND
+start read bootloader
+non secure boot
+Jump
+
+enter bootloader...
+pll init, cpu freq=1000 MHz
+
+crpm init ok
+DDR3 8bit 1600 Mbps
+DDR3 size 0x20000000=512MiB
+
+ddr init ok
+
+
+U-Boot 2021.01-svn308776 (Apr 17 2025 - 16:09:35 +0800)
+
+CPU  : ZX279133@A53x2,1000MHZ
+Model: ZTE 133
+DRAM:  512 MiB
+Relocation Offset is: 17f3c000, fdt_blob: 0x9f6efd40
+clk_register: failed to get sd_wclk_mux device (parent of sd_wclk_div), idx = 0
+clk_register: failed to get nand_xclk device (parent of nand_wclk), idx = 1
+clk_register: failed to get clk1376m_div device (parent of pon_core_clk_mux), idx = 2
+clk_register: failed to get clk40m device (parent of pcie_25m_mux), idx = 3
+clk_register: failed to get pon_tm_aclk device (parent of tzc400_pon_aclk), idx = 4
+vid is [5]
+leds DTS probe by vid, successed
+Disable watchdog.
+el=3
+NAND:  zs->cs_regmap 0000000000000000
+zx_sfc_probe: enter
+zx_sfc_probe: done
+spi_nand spi-flash@0: READ ID data: c8-92-c8, GigaDevice/Esmt SPI NAND was found.
+spi_nand spi-flash@0: 256 MiB, block size: 128 KiB, page size: 2048, OOB size: 64
+spinand name:spi-nand0
+Creating 15 MTD partitions on "spi-nand0":
+0 MiB
+Loading Environment from NAND... OK
+In:    serial
+Out:   serial
+Err:   serial
+clk_pll env is not setted, core clk won't change
+read partition others
+Size not on a page boundary (0x800), rounding to 0x800
+Reading 2048 byte(s) (1 page(s)) at offset 0x00580000
+[ERROR] SOFT VID(0x13300005) set failed, please set it again!
+vid is [5]
+enter outerphy info init!
+get board_info_id by fdt,the phy_id is 0x5
+Net:   rx data disable
+The initial value of mdio_8226_id is 1.
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+innerGeLedPolarSet 1
+mdio_miiphy_initialize ok
+enter gpon pon pll cfg
+mode_xgpon_nsyn_cfg_133
+com_pll_lock_ready
+rx los =0 rx data in
+cdr_lock_ready
+pon serdes init succeed
+[get_dts_bosa_and_switch_ponmode_info] bosa_and_switch_ponmode_info=0x5200040.
+[zx_pon_mode_init] switch_ponmode=0x40,multi_bosa_en=0x0,bosa_type=0x2.
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=skyregioncode value=307 tmp=0x00000133
+[zx_pon_mode_init]regioncode = 307
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=factoryrestore value=0 tmp=0x00000000
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=UpModeInfo value=64 tmp=0x00000040
+[up_mode_get] UpModeInfo=0x40 ponmode_auto_en=0 upmode=0x40 lan_up_port=0 wlan_up_port=0
+[up_mode_check_verify] upmode=0x40 ponmode_auto_en=0 lan_up_port=0 wlan_up_port=0
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+[zx_get_private_profile_uint] pKeyName=UpModeInfo value=64 tmp=0x00000040
+[modify_bootargs_UpModeInfo] UpModeInfo_str=UpModeInfo=0x00000040
+eth0
+Hit any key to stop autoboot:  0
+=>                nand read 0x84000000 0x4200000 0x20000
+
+NAND read: device 0 offset 0x4200000, size 0x20000
+ 131072 bytes read: OK
+=>  mw 0x8400008c 0x30303030 1
+=>  md 0x84000080 0x8
+84000080: 646f636e 78303d65 30303030 30303030    ncode=0x00000000
+84000090: 6361662c 79726f74 74736572 3d65726f    ,factoryrestore=
+=>  nand erase 0x4200000 0x20000
+
+NAND erase: device 0 offset 0x4200000, size 0x20000
+MTD device GN25L95_datas not found, ret -19
+Erasing at 0x4200000 -- 100% complete.
+OK
+=>  nand write 0x84000000 0x4200000 0x20000
+
+NAND write: device 0 offset 0x4200000, size 0x20000
+ 131072 bytes written: OK
+=> zxboot
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+do_mcupg function enter..
+val =0xffffffff, reg = 0x192c0004
+reset val =0xfffffffe
+restore val = 0xffffffff
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x0
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x0
+val =0xffffffff, reg = 0x192c0004
+reset val =0xfffffffd
+restore val = 0xffffffff
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x1
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x1
+val =0xffffffff, reg = 0x192c0004
+reset val =0xfffffffb
+restore val = 0xffffffff
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x2
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x2
+val =0xffffffff, reg = 0x192c0004
+reset val =0xfffffff7
+restore val = 0xffffffff
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x3
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x3
+enter outerphy info init!
+get board_info_id by fdt,the phy_id is 0x5
+[outerphy_phy_init]Warning: No outerphy on this port<6>
+enter outerphy info init!
+get board_info_id by fdt,the phy_id is 0x5
+--->phy identifier is [0xc849]
+5 serdes option is 0
+xmac0 is used.
+enter outerphy info init!
+get board_info_id by fdt,the phy_id is 0x5
+can't find this index!
+[outerphy_phy_init]Warning: No outerphy on this port<5>
+idm_ddr_base is 0x00000000b0000000
+enter gpon pon pll cfg
+mode_xgpon_nsyn_cfg_133
+com_pll_lock_ready
+rx los =0 rx data in
+cdr_lock_ready
+pon serdes init succeed
+np init ok
+mac 0 link down
+mac 1 link down
+mac 2 link down
+mac 3 link down
+mac 4 link down
+multi upgrade check timeout.
+Receive multicast packet failed (>.<)
+read partition others
+Reading 4096 byte(s) (2 page(s)) at offset 0x00000000
+BootImageNum=0x00000000,0
+name is kernel0,offset is 0x200000
+read partition kernel0
+Size not on a page boundary (0x800), rounding to 0x129f800
+Reading 19527680 byte(s) (9535 page(s)) at offset 0x00000000
+find kernel0 flash entry is 0x200000
+read partition boot
+Reading 1572864 byte(s) (768 page(s)) at offset 0x00000000
+set bootargs,str is console=ttyAMA0,115200n8 rdinit=/sbin/init U-Boot 2.0.0 20250417161359 0x200000 0x0 0x83 0x83  UpModeInfo=0x00000040
+set bootargs,str is console=ttyAMA0,115200n8 rdinit=/sbin/init U-Boot 2.0.0 20250417161359 0x200000 0x0 0x83 0x83  UpModeInfo=0x00000040  regioncode=0x133
+Saving Environment to NAND... Erasing NAND...
+Erasing at 0x1c0000 -- 100% complete.
+Writing to NAND... OK
+OK
+config string: #conf@133
+## Loading kernel from FIT Image at 88000000 ...
+   Using 'conf@133' configuration
+   Trying 'kernel@133' kernel subimage
+     Description:  Linux kernel for 133
+     Type:         Kernel Image
+     Compression:  gzip compressed
+     Data Start:   0x880000f4
+     Data Size:    4816371 Bytes = 4.6 MiB
+     Architecture: AArch64
+     OS:           Linux
+     Load Address: 0x80080000
+     Entry Point:  0x80080000
+   Verifying Hash Integrity ... OK
+## Loading ramdisk from FIT Image at 88000000 ...
+   Using 'conf@133' configuration
+   Trying 'initramfs@133' ramdisk subimage
+     Description:  initramfs for 133
+     Type:         RAMDisk Image
+     Compression:  lzma compressed
+     Data Start:   0x884a4120
+     Data Size:    14657198 Bytes = 14 MiB
+     Architecture: AArch64
+     OS:           Linux
+     Load Address: 0x00000000
+     Entry Point:  0x00000000
+   Verifying Hash Integrity ... OK
+WARNING: 'compression' nodes for ramdisks are deprecated, please fix your .its file!
+## Loading fdt from FIT Image at 88000000 ...
+   Using 'conf@133' configuration
+   Trying 'fdt@133' fdt subimage
+     Description:  Flattened Device Tree blob for 133
+     Type:         Flat Device Tree
+     Compression:  uncompressed
+     Data Start:   0x88497fc4
+     Data Size:    49307 Bytes = 48.2 KiB
+     Architecture: AArch64
+     Load Address: 0x82000000
+   Verifying Hash Integrity ... OK
+   Loading fdt from 0x88497fc4 to 0x82000000
+   Booting using the fdt blob at 0x82000000
+   Uncompressing Kernel Image
+   Loading Ramdisk to 9e201000, end 9effb6ae ... OK
+   Loading Device Tree to 000000009f6de000, end 000000009f6ed09a ... OK
+ft_board_setup
+ft_fixup_flash spi-nand0
+ft_fixup_flash-spinand
+
+Starting kernel ...
+
+CPU0: Set slave cpu addr = 0x00211A8C
+SLAVECPU: Cpu = 00000001 online successfully in psci!
+init psci ok!!
+CPU ON: Target cpu = 00000001 entry = 0x8072A1E0
+CPU1: Jump to linux kernel entry = 0x8072A1E0
+Booting Linux on physical CPU 0x0000000000 [0x410fd034]
+Linux version 4.19.136+ (fanqiang@skyworth) (gcc version 5.3.1 20160412 (Buildroot 2017.05)) #4 SMP Thu Apr 17 16:13:59 CST 2025
+Machine model: ZTE 133
+zx_resv_mem: base 0x0000000080b23000 vbase 0xffffffc000b23000 size 0x3245000
+OF: reserved mem: initialized node pon_rsvmem, compatible id zxic,resv-memory
+psci: probing for conduit method from DT.
+psci: PSCIv1.0 detected in firmware.
+psci: Using standard PSCI v0.2 function IDs
+psci: Trusted OS migration not required
+psci: SMC Calling Convention v1.0
+random: get_random_bytes called from start_kernel+0xb0/0x414 with crng_init=0
+percpu: Embedded 48 pages/cpu s157016 r8192 d31400 u196608
+Detected VIPT I-cache on CPU0
+CPU features: enabling workaround for ARM erratum 845719
+Built 1 zonelists, mobility grouping on.  Total pages: 129024
+Kernel command line: console=ttyAMA0,115200n8 rdinit=/sbin/init U-Boot 2.0.0 20250417161359 0x200000 0x0 0x83 0x83  UpModeInfo=0x00000040  regioncode=0x133
+zxic : zxic_cmdline_console : ttyAMA0
+[init_up_mode_info] g_UpModeInfo=0x40
+[init_regioncode] g_regioncode=307
+Dentry cache hash table entries: 65536 (order: 7, 524288 bytes)
+Inode-cache hash table entries: 32768 (order: 6, 262144 bytes)
+Memory: 405172K/524288K available (6846K kernel code, 506K rwdata, 2380K rodata, 640K init, 441K bss, 119116K reserved, 0K cma-reserved)
+SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+rcu: Hierarchical RCU implementation.
+rcu:    RCU event tracing is enabled.
+rcu:    RCU restricting CPUs from NR_CPUS=4 to nr_cpu_ids=2.
+rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+GICv3: Distributor has no Range Selector support
+GICv3: no VLPI support, no direct LPI support
+GICv3: CPU0: found redistributor 0 region 0:0x0000000000540000
+clk_common: pll_2000m_clk:register pll
+clk_common: func of_zx_clk_parse_pll nr rate is 11
+clk_common: pll_2000m_clk:no paticular pll-enable-register, use default cfg reg
+clk_common: pll_lsp_2000m_clk:register pll
+clk_common: pll_lsp_2000m_clk:failed to find property zx-clock,pll-en-bit
+clk_common: pll_1376m_clk:register pll
+clk_common: pll_1376m_clk:failed to find property zx-clock,pll-en-bit
+clk_common: pll_fpp_2500m_clk:register pll
+clk_common: pll_fpp_2500m_clk:failed to find property zx-clock,pll-en-bit
+arch_timer: cp15 timer(s) running at 25.00MHz (virt).
+clocksource: arch_sys_counter: mask: 0xffffffffffffff max_cycles: 0x5c40939b5, max_idle_ns: 440795202646 ns
+sched_clock: 56 bits at 25MHz, resolution 40ns, wraps every 4398046511100ns
+Console: colour dummy device 80x25
+Calibrating delay loop (skipped), value calculated using timer frequency.. 50.00 BogoMIPS (lpj=250000)
+pid_max: default: 32768 minimum: 301
+Security Framework initialized
+Mount-cache hash table entries: 1024 (order: 1, 8192 bytes)
+Mountpoint-cache hash table entries: 1024 (order: 1, 8192 bytes)
+ASID allocator initialised with 32768 entries
+rcu: Hierarchical SRCU implementation.
+common ,zxic_early_init
+smp: Bringing up secondary CPUs ...
+Detected VIPT I-cache on CPU1
+GICv3: CPU1: found redistributor 1 region 0:0x0000000000560000
+CPU1: Booted secondary processor 0x0000000001 [0x410fd034]
+smp: Brought up 1 node, 2 CPUs
+SMP: Total of 2 processors activated.
+CPU features: detected: GIC system register CPU interface
+CPU features: detected: 32-bit EL0 Support
+CPU: All CPU(s) started at EL1
+alternatives: patching kernel code
+devtmpfs: initialized
+clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+futex hash table entries: 512 (order: 3, 32768 bytes)
+pinctrl core: initialized pinctrl subsystem
+NET: Registered protocol family 16
+cpuidle: using governor ladder
+hw-breakpoint: found 6 breakpoint and 4 watchpoint registers.
+DMA: preallocated 256 KiB pool for atomic allocations
+Serial: AMBA PL011 UART driver
+zx reset init
+zx2967-reset 10e10060.toprst: reset controller cnt:32
+zx2967-reset 10e10070.localrst: reset controller cnt:64
+zxic-pinctrl 10e20000.pinctrl: invalid pin list in gpio-range node
+zxic-pinctrl 10e20000.pinctrl: invalid pin list in bank-range node
+10d0d000.serial: ttyAMA0 at MMIO 0x10d0d000 (irq = 16, base_baud = 0) is a PL011 rev1
+console [ttyAMA0] enabled
+zte-msi 1f400000.msi: zx pcie msi probe enter!!!!!!
+zte-msi 1f400000.msi: parent_node->name : interrupt-controller
+zte-msi 1f400000.msi: parent->name : :interrupt-controller@00500000-1
+zte-msi 1f400000.msi: zx pcie msi 1 initail!!
+zte-msi 1f400000.msi: dbi_base : 0xffffff8009400000
+zte-msi 1f400000.msi: vector_phy : 0x10e00004
+zte-msi 1f400000.msi: num-vectors : 0x20
+zte-msi 1f400000.msi: status-of-woe : 0x0
+zx-efuse 14f11000.efuse: efuse init ok, clock rate = 25000000
+vgaarb: loaded
+SCSI subsystem initialized
+usbcore: registered new interface driver usbfs
+usbcore: registered new interface driver hub
+usbcore: registered new device driver usb
+clocksource: Switched to clocksource arch_sys_counter
+VFS: Disk quotas dquot_6.6.0
+VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+zx_gpio 10d10000.gpio: ZX GPIO chip registered
+vid is [0]
+zx_gpio 10d10040.gpio: ZX GPIO chip registered
+vid is [0]
+zx_gpio 10d10080.gpio: ZX GPIO chip registered
+vid is [5]
+zx_gpio 10d100c0.gpio: ZX GPIO chip registered
+vid is [5]
+zx_gpio 10d10100.gpio: ZX GPIO chip registered
+vid is [5]
+NET: Registered protocol family 2
+tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes)
+TCP established hash table entries: 4096 (order: 3, 32768 bytes)
+TCP bind hash table entries: 4096 (order: 4, 65536 bytes)
+TCP: Hash tables configured (established 4096 bind 4096)
+UDP hash table entries: 256 (order: 1, 8192 bytes)
+UDP-Lite hash table entries: 256 (order: 1, 8192 bytes)
+NET: Registered protocol family 1
+Trying to unpack rootfs image as initramfs...
+Freeing initrd memory: 14312K
+Initialise system trusted keyrings
+workingset: timestamp_bits=46 max_order=17 bucket_order=0
+exFAT: Version 1.2.9
+Key type asymmetric registered
+Asymmetric key parser 'x509' registered
+io scheduler noop registered
+io scheduler deadline registered
+io scheduler cfq registered (default)
+io scheduler mq-deadline registered
+io scheduler kyber registered
+interval tree insert/remove
+ -> 889 cycles
+interval tree search
+ -> 5276 cycles (2692 results)
+zx_spi_probe: enter
+zx_spi 14f06000.ssp: Failed to request TX DMA channel
+zx_spi 14f06000.ssp: Failed to request RX DMA channel
+spi spi0.0: zx_spi_setup: mode 0, 8 bpw, 500000 hz
+zx_spi 14f06000.ssp: set rate to 961539
+zx_sfc_probe: enter
+zx-spifc 10d0f000.spifc: spifc rate is set to 125000000
+zx_mdio 14f01000.mdio: mdio not set pins
+zx_mdio 14f01000.mdio: Cannot found phy-power property in mdio
+zx_mdio 14f01000.mdio: MDIO id = 0, clock = 2500000
+zx_mdio 14f01000.mdio: MDIO probe success!
+zx_mdio 14f02000.mdio: MDIO id = 1, clock = 2500000
+zx_mdio 14f02000.mdio: MDIO probe success!
+zx_i2c 14f03000.i2c: zx_i2c_probe
+<drivers/soc/../../../../../component/linux/common/i2c/i2c_zx.c> before i2c_add_numbered_adapter i2c->adap.nr is -1
+<drivers/soc/../../../../../component/linux/common/i2c/i2c_zx.c> adapter_id is 0
+<drivers/soc/../../../../../component/linux/common/i2c/i2c_zx.c> after i2c_add_numbered_adapter i2c->adap.nr is 0
+zx_i2c 14f03000.i2c: clock rate is 25000000
+zx_i2c 14f03000.i2c: zx i2c0 probe succeed.
+tdm registered!
+zx_tdm2.0_probe!
+g_tdm_buf =(____ptrval____),9f010000
+tdm irq=28
+tdm binding cpu1....
+tdm softirq
+zx_axi_tdm_setup
+zx-pwm 14f10000.pwm: zx_pwm_probe done.
+zte,zx27913x-pcie 15200000.pcie: zx pcie probe enter!!!!!!
+zte,zx27913x-pcie 15200000.pcie: Link down work initialization completed
+pcie@15200000:Initialize pcie's phy!!!
+pcie@15202000:Initialize pcie's phy!!!
+random: fast init done
+zte,zx27913x-pcie 15200000.pcie: host bridge /soc/pcie@15200000 ranges:
+zte,zx27913x-pcie 15200000.pcie:    IO 0x2f000000..0x2f0fffff -> 0x2f000000
+zte,zx27913x-pcie 15200000.pcie:   MEM 0x20000000..0x2effffff -> 0x20000000
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f2d108 link up val = 0x0
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f2d108 link up val = 0x1
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f2d108 link up val = 0x0
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f2d108 link up val = 0x1
+zte,zx27913x-pcie 15200000.pcie:  dbi_base = 0xffffff8008f2d108 link up val = 0x0
+zte,zx27913x-pcie 15200000.pcie: Phy link never came up
+zte,zx27913x-pcie 15200000.pcie: PCI host bridge to bus 0000:00
+pci_bus 0000:00: root bus resource [bus 00-ff]
+pci_bus 0000:00: root bus resource [io  0x0000-0xfffff] (bus address [0x2f000000-0x2f0fffff])
+pci_bus 0000:00: root bus resource [mem 0x20000000-0x2effffff]
+zte,zx27913x-pcie 15200000.pcie: enable MSI ok
+pci 0000:00:00.0: BAR 0: assigned [mem 0x20000000-0x200fffff]
+pci 0000:00:00.0: PCI bridge to [bus 01-ff]
+pcieport 0000:00:00.0: Signaling PME with IRQ 32
+pcieport 0000:00:00.0: AER enabled with IRQ 32
+zte,zx27913x-pcie 15202000.pcie: zx pcie probe enter!!!!!!
+zte,zx27913x-pcie 15202000.pcie: Link down work initialization completed
+pcie phy has been initialized !!!!!!
+zte,zx27913x-pcie 15202000.pcie: host bridge /soc/pcie@15202000 ranges:
+zte,zx27913x-pcie 15202000.pcie:    IO 0x3f000000..0x3f0fffff -> 0x3f000000
+zte,zx27913x-pcie 15202000.pcie:   MEM 0x30000000..0x3effffff -> 0x30000000
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f31108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f31108 link up val = 0x1
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f31108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f31108 link up val = 0x1
+zte,zx27913x-pcie 15202000.pcie:  dbi_base = 0xffffff8008f31108 link up val = 0x0
+zte,zx27913x-pcie 15202000.pcie: Phy link never came up
+zte,zx27913x-pcie 15202000.pcie: PCI host bridge to bus 0001:00
+pci_bus 0001:00: root bus resource [bus 00-ff]
+pci_bus 0001:00: root bus resource [io  0x100000-0x1fffff] (bus address [0x3f000000-0x3f0fffff])
+pci_bus 0001:00: root bus resource [mem 0x30000000-0x3effffff]
+zte,zx27913x-pcie 15202000.pcie: enable MSI ok
+pci 0001:00:00.0: BAR 0: assigned [mem 0x30000000-0x300fffff]
+pci 0001:00:00.0: PCI bridge to [bus 01-ff]
+pcieport 0001:00:00.0: Signaling PME with IRQ 34
+pcieport 0001:00:00.0: AER enabled with IRQ 34
+zx_pvt_sensor_cln22ulp 10e70000.pvt: Enabled with temp 0x182
+zx_thermal_init end
+zx_pvt_sensor_cln22ulp 10e70000.pvt: probe ok, clock rate: 1190477
+<pdt_wdt_init>(485):create proc files for watchdog!!!
+<pdt_wdt_init>(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f09000.wdt: zxwdt[0]: heartbeat 8 sec, clock 2048
+<pdt_wdt_init>(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0a000.wdt: zxwdt[1]: heartbeat 8 sec, clock 2048
+<pdt_wdt_init>(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0b000.wdt: zxwdt[2]: heartbeat 8 sec, clock 2048
+<pdt_wdt_init>(490):Starting Watchdog Timer...
+wdt debug: nr_cpu_ids= 2
+zx_wdt 14f0c000.wdt: zxwdt[3]: heartbeat 8 sec, clock 2048
+success to get board info
+success to get cpu info
+success to get port info
+success to get enet info
+success to get optical info
+zx_board soc:bdinfo@0: Property 'pots_info' cannot be read, ret: -22.
+success to get pots info
+success to get ge info
+the count of outerphy_desc is 3!
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[0]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[phy_RTL8226]_[1]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[2]
+success to get outerphy desc info
+zx_board soc:bdinfo@0: vid: 2, name: TDY09, zx board probe ok.
+success to get board info
+success to get cpu info
+success to get port info
+zx_board soc:tdy0a_4@0: Property 'vid_list' cannot be read, ret: -22.
+success to get enet info
+success to get optical info
+zx_board soc:tdy0a_4@0: Property 'pots_info' cannot be read, ret: -22.
+success to get pots info
+success to get ge info
+the count of outerphy_desc is 3!
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[0]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[1]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[2]
+success to get outerphy desc info
+vid unmatch! try next DTS
+success to get board info
+success to get cpu info
+success to get port info
+zx_board soc:tdy0a_5@0: Property 'vid_list' cannot be read, ret: -22.
+success to get enet info
+success to get optical info
+zx_board soc:tdy0a_5@0: Property 'pots_info' cannot be read, ret: -22.
+success to get pots info
+success to get ge info
+the count of outerphy_desc is 3!
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[0]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[phy_RTL8226]_[1]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[2]
+success to get outerphy desc info
+zx_board soc:tdy0a_5@0: vid: 5, name: TDY0A, zx board probe ok.
+success to get board info
+success to get cpu info
+success to get port info
+zx_board soc:tdy09_0@0: Property 'vid_list' cannot be read, ret: -22.
+success to get enet info
+success to get optical info
+zx_board soc:tdy09_0@0: Property 'pots_info' cannot be read, ret: -22.
+success to get pots info
+success to get ge info
+the count of outerphy_desc is 3!
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[0]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[1]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[2]
+success to get outerphy desc info
+vid unmatch! try next DTS
+success to get board info
+success to get cpu info
+success to get port info
+zx_board soc:tdy09_1@0: Property 'vid_list' cannot be read, ret: -22.
+success to get enet info
+success to get optical info
+zx_board soc:tdy09_1@0: Property 'pots_info' cannot be read, ret: -22.
+success to get pots info
+success to get ge info
+the count of outerphy_desc is 3!
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[0]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[1]
+the outerphy_mode of outerphy_desc: 0!
+phy_name:[]_[2]
+success to get outerphy desc info
+vid unmatch! try next DTS
+zx_board soc:tfy01_7@0: Property 'board_info' cannot be read, ret: -22.
+zx_board soc:tfy01_7@0: failed to get board info
+cpufreq_zx: zx_cpufreq_driver_init
+leds DTS probe by vid, successed
+zx-leds-gpio soc:leds_5: 4 led has mux ctrl
+zx-leds-gpio soc:leds_5: alloc devid 101711872
+pon_plat_probe begin...
+[init_pon_plat_np_rsv_mem_cfg] temp_pon_plat_need_rsv_mem= 0x3245000
+[init_pon_plat_np_rsv_mem_cfg] get g_red_cw_in_share_max error! default val is -1
+[pon_plat_get_rsv_mem_cfg] total_pon_plat_need_rsv_mem=0x3245000
+[pon_gpio_init] Failed to get optical rxsd signal
+[pon_gpio_init] Failed to get rtl8367s reset gpio signal
+[tm_acl_max_item_init] g_tm_max_fast_num=0, g_tm_max_fast_num_v6=0, g_tm_max_fast_num_l3=0
+[tm_acl_max_item_init] g_tm_max_opc_flow_num=0
+[zxic_e8_en_init] g_zxic_e8_en is set to 0
+[zxic_e8_en_init] g_zxic_e8_en is 0
+[up_mode_global_init] g_epon_open_high=1 use default!
+[up_mode_global_init] g_epon_open_high=1
+[up_mode_global_init] bosa_and_switch_ponmode_info=0x5200040,g_switch_ponmode=0x40,g_kernel_switch_en=0x0,g_multi_bosa_en=0x0,g_bosa_type=0x2,g_switch_time=60
+[zx_set_upmode_info] g_UpModeInfo=0x40 g_up_mode=0x40 g_is_auto_ponmode=0 g_lanup_port=0 g_wlanup_port=0 g_wan_port=0
+[switch_chip_type_init] switch_chip_type is set to 0
+[mdio_8226_id_get] mdio_8226_id is set to 1
+[mdio_8367s_id_get] mdio_8367s_id is set to 0
+current_wlan_map is TYPE_133_8SSID.
+pon_plat_probe end...
+cacheinfo: Unable to detect cache hierarchy for CPU 0
+brd: module loaded
+loop: module loaded
+SCSI Media Changer driver v0.25
+spi-nand spi1.0: ID c892c892, GigaDevice/Esmt SPI NAND was found.
+spi-nand spi1.0: 256 MiB, block size: 128 KiB, page size: 2048, OOB size: 64
+dynamic partitions parse
+Found 256MiB: 256MiB
+15 dynamic-partitions partitions found on MTD device spi1.0
+Creating 15 MTD partitions on "spi1.0":
+0x000000000000-0x000010000000 : "whole"
+random: crng init done
+0x000000000000-0x000000200000 : "boot"
+0x000004800000-0x000004c00000 : "parameter tags"
+0x000000200000-0x000002200000 : "kernel0"
+0x000005400000-0x000005800000 : "middleware"
+0x000004c00000-0x000005400000 : "usercfg"
+0x000002200000-0x000004200000 : "kernel1"
+0x000004200000-0x000004800000 : "others"
+0x000005800000-0x000005c00000 : "wlan"
+0x000005c00000-0x000005e00000 : "phoneapp0"
+0x000006000000-0x000007e00000 : "osgi0"
+0x000009c00000-0x00000fc00000 : "plugin_data"
+0x000007e00000-0x000009c00000 : "osgi1"
+0x000005e00000-0x000006000000 : "phoneapp1"
+0x00000fc00000-0x000010000000 : "awifi"
+libphy: Fixed MDIO Bus: probed
+tun: Universal TUN/TAP device driver, 1.6
+thunder_xcv, ver 1.0
+thunder_bgx, ver 1.0
+nicpf, ver 1.0
+PPP MPPE Compression module registered
+NET: Registered protocol family 24
+xhci-hcd 15008000.usb3: xHCI Host Controller
+xhci-hcd 15008000.usb3: new USB bus registered, assigned bus number 1
+xhci-hcd 15008000.usb3: irq 22, io mem 0x15008000
+usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 4.19
+usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb1: Product: xHCI Host Controller
+usb usb1: Manufacturer: Linux 4.19.136+ xhci-hcd
+usb usb1: SerialNumber: 15008000.usb3
+hub 1-0:1.0: USB hub found
+hub 1-0:1.0: 1 port detected
+xhci-hcd 15008000.usb3: xHCI Host Controller
+xhci-hcd 15008000.usb3: new USB bus registered, assigned bus number 2
+xhci-hcd 15008000.usb3: Host supports USB 3.1 Enhanced SuperSpeed
+usb usb2: We don't know the algorithms for LPM for this host, disabling LPM.
+usb usb2: New USB device found, idVendor=1d6b, idProduct=0003, bcdDevice= 4.19
+usb usb2: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb2: Product: xHCI Host Controller
+usb usb2: Manufacturer: Linux 4.19.136+ xhci-hcd
+usb usb2: SerialNumber: 15008000.usb3
+hub 2-0:1.0: USB hub found
+hub 2-0:1.0: 1 port detected
+xhci-hcd 15010000.usb3: xHCI Host Controller
+xhci-hcd 15010000.usb3: new USB bus registered, assigned bus number 3
+xhci-hcd 15010000.usb3: irq 23, io mem 0x15010000
+usb usb3: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 4.19
+usb usb3: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb3: Product: xHCI Host Controller
+usb usb3: Manufacturer: Linux 4.19.136+ xhci-hcd
+usb usb3: SerialNumber: 15010000.usb3
+hub 3-0:1.0: USB hub found
+hub 3-0:1.0: 1 port detected
+xhci-hcd 15010000.usb3: xHCI Host Controller
+xhci-hcd 15010000.usb3: new USB bus registered, assigned bus number 4
+xhci-hcd 15010000.usb3: Host supports USB 3.1 Enhanced SuperSpeed
+usb usb4: We don't know the algorithms for LPM for this host, disabling LPM.
+usb usb4: New USB device found, idVendor=1d6b, idProduct=0003, bcdDevice= 4.19
+usb usb4: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+usb usb4: Product: xHCI Host Controller
+usb usb4: Manufacturer: Linux 4.19.136+ xhci-hcd
+usb usb4: SerialNumber: 15010000.usb3
+hub 4-0:1.0: USB hub found
+hub 4-0:1.0: 1 port detected
+usbcore: registered new interface driver usb-storage
+usbcore: registered new interface driver usbserial_generic
+usbserial: USB Serial support registered for generic
+usbcore: registered new interface driver cp210x
+usbserial: USB Serial support registered for cp210x
+usbcore: registered new interface driver pl2303
+usbserial: USB Serial support registered for pl2303
+i2c /dev entries driver
+u32 classifier
+xt_time: kernel timezone is -0000
+zte--oss cpu usage module init
+[kernel com_ioctl_dev]:comdev init enter
+[kernel com_ioctl_dev]:comdev init sucess
+11930:23:09 [Klogstdio][Info] [(886)LogStdioProcInit] LogStdioProcInit
+
+LogUdpWatchProcInit
+detail_process_init start
+Initializing XFRM netlink socket
+NET: Registered protocol family 10
+Segment Routing with IPv6
+sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver
+NET: Registered protocol family 17
+NET: Registered protocol family 15
+Bridge firewalling registered
+l2tp_core: L2TP core driver, V2.0
+l2tp_ppp: PPPoL2TP kernel driver, V2.0
+8021q: 802.1Q VLAN Support v1.8
+Key type dns_resolver registered
+Loading compiled-in X.509 certificates
+Loaded X.509 cert 'Build time autogenerated kernel key: c671620dab3e5c7a7b0dd5a9b8651981c9bb6e60'
+Key type encrypted registered
+zx_gpio_keys: zx gpio keys probe
+keys DTS probe by vid, successed
+input: soc:keys as /devices/platform/soc/soc:keys/input/input0
+br_uc_ffe_init registered melon @
+QOSBw module init
+
+==========zxic_notifier_init success=================
+multivlan cache ini
+br_multivlan_init registered melon @
+br_vlantci_init registered melon @
+Freeing unused kernel memory: 640K
+Run /sbin/init as init process
+mounting /dev/mtdblock2 to /tagparam, wait ...
+  Mounting ramdisk at /var and /usr/cpkTmp
+  mounting /dev/mtdblock4 middleware to /important_bak, wait ...
+  Mounting /dev/mtdblock5 to /userconfig
+jffs2: Empty flash at 0x002a8cf8 ends at 0x002a9000
+jffs2: Empty flash at 0x0065b714 ends at 0x0065b800
+  Mount ok!
+--------------- otarget is 0 ---------------
+************************** mout mtdblock10 *********************
+11930:23:13 [U_sk_test][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=factoryrestore, value=ffffff01!
+11930:23:13 [U_sk_test][Warn] [mtduserapi.c(807)GetPrivateProfi] end value=0!
+jffs2: Empty flash at 0x03895384 ends at 0x03895800
+jffs2: Empty flash at 0x0437c0dc ends at 0x0437c800
+jffs2: Empty flash at 0x05cf7cd8 ends at 0x05cf8000
+  Mount ok!
+--------------- ptarget is 0 ---------------
+************************** mout mtdblock9 *********************
+sismac region_code 307
+sismac region code euqal 307
+11930:23:14 [U_sk_test][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=skyregioncode, value=ffffff01!
+11930:23:14 [U_sk_test][Warn] [mtduserapi.c(807)GetPrivateProfi] end value=0!
+region code changed. 307->0
+11930:23:15 [U_siupgrade][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=skyregioncode,value=0x0!
+11930:23:15 [U_siupgrade][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=skyregioncode,value=0x0!
+11930:23:15 [U_siupgrade][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=skyregioncode,value=0x0!
+11930:23:15 [U_siupgrade][Warn] [mtduserapi.c(981)WritePrivatePro] WRITE_OTHER_MTDDEV leave because of equality!
+11930:23:15 [U_siupgrade][Warn] [mtduserapi.c(1081)WritePrivatePro] WRITE_OTHER_MTDDEV end-4 pKeyName=skyregioncode,value=0x0!
+11930:23:15 [U_siupgrade][Warn] [pon_upgrade_pma(1036)pm_del_cfg_file] CmDelCfgFile_RegionCode,killall -9 java
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+11930:23:15 [U_siupgrade][Warn] [pon_upgrade_pma(1044)pm_del_cfg_file] CmDelCfgFile_RegionCode: ssend ERR,killall -9 java NOW
+killall: java: no process killed
+11930:23:15 [U_siupgrade][Warn] [pon_upgrade_pma(1048)pm_del_cfg_file] CmDelCfgFile_RegionCode,rm
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+jffs2: notice: (942) check_node_data: wrong data CRC in data node at 0x0010e218: read 0x97c438e2, calculated 0x732e74cd.
+<3000000008>11930:23:15 [Klogfile][Error] [(1102)CheckLogConfFile] CheckLogConfFile%CheckRestartCntConfFile
+
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=factoryrestore,value=0x1!
+11930:23:16 [U_siupgrade][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=factoryrestore,value=0x1!
+11930:23:16 [U_siupgrade][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=factoryrestore,value=0x1!
+11930:23:16 [U_siupgrade][Warn] [mtduserapi.c(1071)WritePrivatePro] WRITE_OTHER_MTDDEV leave cspUnLock-3 pKeyName=factoryrestore,value=0x1!
+11930:23:16 [U_siupgrade][Warn] [mtduserapi.c(1081)WritePrivatePro] WRITE_OTHER_MTDDEV end-4 pKeyName=factoryrestore,value=0x1!
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6894
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6900
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6895
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6901
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6896
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6897
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6898
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6899
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6892
+11930:23:16 [U_siupgrade][Warn] [pon_upgrade_pma(562)sk_backup_remov] delete /usr/data/skdbbak/6893
+11930:23:16 [U_siupgrade][Warn] [cmcc_apiright_p(2684)pm_cmcc_osgi_re] CmDelCfgFile_RegionCode,killall -9 java
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+11930:23:16 [U_siupgrade][Warn] [cmcc_apiright_p(2692)pm_cmcc_osgi_re] CmCMCCOSGIRestore: SSEND ERR,killall -9 java NOW
+killall: java: no process killed
+11930:23:16 [U_siupgrade][Warn] [cmcc_apiright_p(2696)pm_cmcc_osgi_re] CmCMCCOSGIRestore: sleep1
+11930:23:16 [U_siupgrade][Warn] [cmcc_apiright_p(2700)pm_cmcc_osgi_re] CmCMCCOSGIRestore: rm
+jffs2: notice: (942) check_node_data: wrong data CRC in data node at 0x05cf6c94: read 0x2d2b3c5b, calculated 0xfd3f042a.
+11930:23:30 [U_siupgrade][Warn] [pon_upgrade_pma(532)pm_write_versio] CmWriteVersionConfigTypeInt_RegionCode sleep5!
+11930:23:35 [U_siupgrade][Warn] [pon_upgrade_pma(534)pm_write_versio] CmWriteVersionConfigTypeInt_RegionCode reboot
+Congratulations!switch regioncode success!
+upgrade_test success!
+del tag result: -7
+11930:23:36 [U_sk_test][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=factoryrestore, value=ffffff01!
+11930:23:36 [U_sk_test][Warn] [mtduserapi.c(807)GetPrivateProfi] end value=1!
+factory restore flag from others mtd: 1
+11930:23:36 [U_siupgrade][Warn] [pon_upgrade_pma(959)pm_del_cfg_file] CmDelCfgFile,killall -9 java
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+11930:23:36 [U_siupgrade][Warn] [pon_upgrade_pma(967)pm_del_cfg_file] CmDelCfgFile: SSEND ERR,killall -9 java NOW
+killall: java: no process killed
+11930:23:36 [U_siupgrade][Warn] [pon_upgrade_pma(971)pm_del_cfg_file] CmDelCfgFile,rm
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+11930:23:37 [U_siupgrade][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=factoryrestore,value=0x1!
+11930:23:37 [U_siupgrade][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=factoryrestore,value=0x1!
+11930:23:37 [U_siupgrade][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=factoryrestore,value=0x1!
+11930:23:37 [U_siupgrade][Warn] [mtduserapi.c(981)WritePrivatePro] WRITE_OTHER_MTDDEV leave because of equality!
+11930:23:37 [U_siupgrade][Warn] [mtduserapi.c(1081)WritePrivatePro] WRITE_OTHER_MTDDEV end-4 pKeyName=factoryrestore,value=0x1!
+11930:23:37 [U_siupgrade][Warn] [cmcc_apiright_p(2623)pm_cmcc_osgi_re] CmCMCCOSGIRestore,killall -9 java
+sendto error errno =[2:No such file or directory]
+sidbg :
+  -pc show        : show all APPID info
+  -pc mgr        : show all mgr index in the table
+  -pc             : show command list of program manage
+  [APPID]         : show command list of APPID program
+  -l              : show default log level of user program
+  -l [level(0-8)] : set log level for all user program
+  log             :show command list of log debug
+11930:23:37 [U_siupgrade][Warn] [cmcc_apiright_p(2632)pm_cmcc_osgi_re] CmCMCCOSGIRestore: SSEND ERR,killall -9 java NOW
+killall: java: no process killed
+ 1023 root      0:00 sh -c ps aux | grep "java -"
+ 1025 root      0:00 grep java -
+11930:23:37 [U_siupgrade][Warn] [cmcc_apiright_p(2638)pm_cmcc_osgi_re] CmCMCCOSGIRestore: sleep1
+11930:23:37 [U_siupgrade][Warn] [cmcc_apiright_p(2642)pm_cmcc_osgi_re] CmCMCCOSGIRestore: rm
+upgrade_test success!
+11930:23:37 [U_sk_test][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=factoryrestore,value=0x0!
+11930:23:37 [U_sk_test][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=factoryrestore,value=0x0!
+11930:23:37 [U_sk_test][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=factoryrestore,value=0x0!
+11930:23:37 [U_sk_test][Warn] [mtduserapi.c(1071)WritePrivatePro] WRITE_OTHER_MTDDEV leave cspUnLock-3 pKeyName=factoryrestore,value=0x0!
+11930:23:37 [U_sk_test][Warn] [mtduserapi.c(1081)WritePrivatePro] WRITE_OTHER_MTDDEV end-4 pKeyName=factoryrestore,value=0x0!
+set_factoryrestore=0
+set_factoryrestore=ok
+  Mounting /dev/mtdblock14 at /usr/local/awifi
+mount: mounting /dev/mtdblock14 on /usr/local/awifi failed: No such file or directory
+idx_bak is not empty [0]
+mounting /dev/mtdblock8 to /wlan, wait ...
+Configuring MAC interfaces
+ls: /etc/sysconfig/network-scripts/ifcfg-mii*: No such file or directory
+Bringing up interface lo
+*****************set bindv6only********************
+init_module: umod=0000000035c04104, len=262712, uargs=0000000042edc1bc
+bspdriver: loading out-of-tree module taints kernel.
+bspdriver: module verification failed: signature and/or required key missing - tainting kernel
+qupengchao : symname is init_module
+zx_sec_init
+storage_wakeup_proc_create success!
+[bspdriver] uboot cmd_line: U-Boot 2.0.0 20250417161359 0x200000 0x0 0x83 0x83  UpModeInfo=0x00000040  regioncode=0x133
+[bspdriver] bootversion: 2.0.0, bootbuildtime: 2025-04-17 16:13:59
+[bspdriver] kernel offset: 0x200000, active partion: 0
+[bspdriver] no sec mode, read mtd.
+s8HardVersion is V2.0
+s32Description is ZXIC 133 UNI V2.0.0 286632 CM O
+s8VendorInfo is ZXIC
+s8InnerVersion is CMNV1.0.022
+phoneapp is 2.0.0
+zx_vsinfo_init done
+zx_vsinfo_probe ret is 0
+[DEBUG]zxic_vid_init
+start i2c_1 setup.
+can't get i2c adapter 1
+start i2c_0 setup.
+init chip, g_up_mode=0x40
+GN28L95 read table 0xFF chipname-register success,chipname=0xFF.
+UX3360 read table 0x86 register(0x80~0x85) success,chipname=.
+UX3361 read table 0x87 register(0x80~0x85) success,chipname=UX33631.
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+bsp_chip_probe count=0, r_data=0x00.
+UX3361 found.
+bspdriver select mode is MCU.
+[INFO]zxic_slic_adapter_init init success.
+sky: slic_spi_bus_id is [0], fpga_spi_bus_id is [0]
+bsp_spi_init can not :spi0.1
+bsp_spi_init can not :spi0.2
+bsp_spi_init can not :spi0.3
+bsp_spi_init can not :spi1.1
+bsp_spi_init can not :spi1.2
+bsp_spi_init can not :spi1.3
+=== verify slic info ===
+try mode: 1
+slic mode pcm
+0x00000008,0x00000008
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+found a port:0 cs:0 ch:0
+Lantiq chip dxs found!
+slic_rst_gpio 6 pull down
+slic_rst_gpio 6 pull down
+kylin630 chip id error! 0x0
+slic_rst_gpio 6 pull down
+Siliconlab chip id error! 0x0
+slic_rst_gpio 6 pull down
+rcn:0x0 pcn:0x0
+can't found id.
+try mode: 2
+slic mode isi
+0x00000009,0x00000009
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+found a port:0 cs:0 ch:0
+Lantiq chip dxs found!
+slic_rst_gpio 6 pull down
+slic_rst_gpio 6 pull down
+kylin630 chip id error! 0x0
+slic_rst_gpio 6 pull down
+Siliconlab chip id error! 0x0
+slic_rst_gpio 6 pull down
+rcn:0x0 pcn:0x0
+can't found id.
+try mode: 3
+slic mode zsi
+0x00000009,0x00000009
+zx_axi_tdm_setup
+zx_axi_tdm_reset,TDM reset ok
+found a port:0 cs:0 ch:0
+Lantiq chip dxs found!
+slic_rst_gpio 6 pull down
+slic_rst_gpio 6 pull down
+kylin630 chip id error! 0xff
+slic_rst_gpio 6 pull down
+Siliconlab chip id error! 0xff
+slic_rst_gpio 6 pull down
+rcn:0xff pcn:0xff
+can't found id.
+verify_slicinfo ERROR
+siliconlab_line_num: 0, zarlink_line_num: 0, kylin_line_num: 0, total_line_num: 0
+kernel_frw
+read: kernel_frw
+read: kernel_frw
+xmac0 phy is phy_RTL8226
+init_module: umod=00000000b43fff31, len=67864, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+Start insmod R8226b_init!
+r8226b_phy_probe: 576: rtl8226b Phy Driver Probe Done
+result = 1
+R8226b init success!
+xmac1 phy is
+xmac1 no use
+init_module: umod=00000000d8e65ed3, len=5208864, uargs=0000000042edc1bc
+np_133: magic '4.19.136 SMP mod_unload aarch64' should be '4.19.136+ SMP mod_unload aarch64'
+qupengchao : symname is init_module
+init plat module
+zx_timer0_probe: ==========zx_timer0_probe>g_timer0_irq=0
+zx_timer0_irq_base_of_init: ==========1>g_timer0_irq=0
+get timer0 irq succeed,g_timer0_irq:14
+zx_timer0_irq_base_of_init: ==========>g_timer0_irq=14,timer0_base=0xffffff8008c8d000
+get timer2 irq succeed,g_timer2_irq:15
+pon init
+sys_ctrl_base is 0xffffff8008c9d000
+top_crm_base is 0xffffff8009920000
+pin_mux_base is 0xffffff8008ca5000
+efuse_base is 0xffffff8008cad000
+pon_base is 0xffffff800e000000
+g_pon_irq:29
+pps_base is 0xffffff8010000000
+nppt_base is 0xffffff8012000000
+rgmii_base is 0xffffff8009a00000
+pon_serdes_base is 0xffffff8009940000
+pon_serdes_pll_base is 0xffffff8009960000
+uni_serdes_base is 0xffffff800a100000
+pcu_base is 0xffffff8009980000
+gephy_apb_base is 0xffffff800d000000
+idm-intr0 is 40
+idm-intr1 is 41
+idm-intr2 is 42
+idm-intr3 is 43
+zx_pon_irq_base_of_init: idm_ddr_phy_start 0x80b23000, idm_ddr_size 0xee5000
+xmac0_pcs_base is 0xffffff8014000000
+[zx_pon_irq_base_of_init] hol not enable
+enter gpon pon pll cfg
+mode_xgpon_nsyn_cfg
+com_pll_lock_ready
+rx los =0 rx data in
+cdr_lock_ready
+pon serdes init succeed
+pon mode is xg
+idm cci enable
+CLK_MUX_3 is 0x06713277,CLK_EN_6 is 0x00001fd7.
+val =0xffffffff, reg = 0x0000000066c0e5ca
+reset val =0xffffffef
+val =0xffffffef, reg = 0x0000000066c0e5ca
+reset val =0x7fffffef
+restore val = 0xffffffef
+nppt init done ok. cnt = 0
+val =0xffffffef, reg = 0x0000000066c0e5ca
+restore val = 0xffffffff
+pon int
+nppt int
+pon probe init ok
+nppt init start
+init gephy apb base
+val =0xffffffff, reg = 0x0000000066c0e5ca
+reset val =0xfffffffe
+restore val = 0xffffffff
+enter smac_init
+smac_init: smac_pkt_filter = 0x80000001, mac = 0x0
+write smac an ctrl ,mac = 0x0
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x0
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x0
+sopc send enable ,mac = 0x0
+exit smac_init:mac=0x0
+val =0xffffffff, reg = 0x0000000066c0e5ca
+reset val =0xfffffffd
+restore val = 0xffffffff
+enter smac_init
+smac_init: smac_pkt_filter = 0x80000001, mac = 0x1
+write smac an ctrl ,mac = 0x1
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x1
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x1
+sopc send enable ,mac = 0x1
+exit smac_init:mac=0x1
+val =0xffffffff, reg = 0x0000000066c0e5ca
+reset val =0xfffffffb
+restore val = 0xffffffff
+enter smac_init
+smac_init: smac_pkt_filter = 0x80000001, mac = 0x2
+write smac an ctrl ,mac = 0x2
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x2
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x2
+sopc send enable ,mac = 0x2
+exit smac_init:mac=0x2
+val =0xffffffff, reg = 0x0000000066c0e5ca
+reset val =0xfffffff7
+restore val = 0xffffffff
+enter smac_init
+smac_init: smac_pkt_filter = 0x80000001, mac = 0x3
+write smac an ctrl ,mac = 0x3
+read SOPC_CLR_OVER_READY_SMAC = 0x1, mac = 0x3
+write SOPC_SEND_EN_CFG_SMAC,mac = 0x3
+sopc send enable ,mac = 0x3
+exit smac_init:mac=0x3
+[outerphy_phy_init]ERROR:param-><index:1><outerphy->outerphy_name:0x8af56d9>
+                <outerphy_attr_array[1].outerphy_name:realtek fephy>
+[outerphy_phy_init]ERROR:param-><index:2><outerphy->outerphy_name:0x8af56d9>
+                <outerphy_attr_array[2].outerphy_name:phy_88E1322>
+[outerphy_phy_init]ERROR:param-><index:3><outerphy->outerphy_name:0x8af56d9>
+                <outerphy_attr_array[3].outerphy_name:phy_zx5201>
+[outerphy_phy_init]ERROR:param-><index:4><outerphy->outerphy_name:0x8af56d9>
+                <outerphy_attr_array[4].outerphy_name:phy_YT8821>
+[outerphy_phy_init]ERROR:param-><index:5><outerphy->outerphy_name:0x8af56d9>
+                <outerphy_attr_array[5].outerphy_name:phy_RTL8226>
+0 serdes option is 0
+xmac0 is used
+[outerphy_phy_init]ERROR: Can't get outerphy_desc! Plz check about it!
+[outerphy_phy_init]ERROR: Can't get outerphy_desc! Plz check about it!
+mac 0 link down
+mac 1 link down
+mac 2 link down
+mac 3 link down
+mac 4 link down
+1 idm_ddr_base is 00000000c86c3f0d, phy addr is 0x80b23000
+ddr size(0xee5000), idm used(0xee5000)
+irq[0]  sg_idm_irq_mask_conf(0x71ffbfb)
+111000111111111101111111011
+irq[1]  sg_idm_irq_mask_conf(0x200000)
+000001000000000000000000000
+irq[2]  sg_idm_irq_mask_conf(0x400000)
+000010000000000000000000000
+irq[3]  sg_idm_irq_mask_conf(0x800404)
+000100000000000010000000100
+idm net init ok
+nppt init end. ret = 0
+init np_reg module
+init np start
+creat ddr space for bmu.
+[zx_bmu_ddr_probe]:ddr space(start:0x81a08000, size:0x1f60000) for bmu
+pp_bppe_pool_init:  BPPE_PA_BASE = 0x81a08000
+pp_bppe_pool_init: bppe_va_addr =0x00000000a197f603, BPPE_PA_BASE = 0x81a08000
+tcont mode is 0
+ddr space(start:0x83968000, size:0x400000) for hash table
+version: 0x0001.0x0108.0x31ba6a03
+tm acl init, ret = 0
+[mul_ip_db_init] mul_ip_table_busy_lock!
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+[outport_and_real_port_map_table_init]real_port: 15 real_queue_id:419
+user table init success.
+Low power buf start phy addr:virtual addr:00000000b2bf88b2
+create xemac_task_thread ok!
+init low power success
+init np success
+NP Module SYS FS Init ended successfully =
+init np_reg module success
+[proc_pon_debug_dir_init] success!
+[proc_pon_tm_debug_dir_init] success!
+ipsec init enter
+ipsec hardware driver will not init because the devicetree of ipsec is unavailable.
+pon_sta_filter_oam_omci_cfg_set enter
+pon_sta_filter_oam_omci_cfg_set end
+current chip is ZX279133N
+############################# 133
+init_module: umod=00000000b43fff31, len=8792, uargs=0000000042edc1bc
+zx_ponreg_133: magic '4.19.136 SMP mod_unload aarch64' should be '4.19.136+ SMP mod_unload aarch64'
+qupengchao : symname is init_module
+register fpga driver success, major=222
+init_module: umod=00000000b43fff31, len=92976, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+init_module: umod=00000000b43fff31, len=5736, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+region_code_init region_code:0, ret:0
+init_module: umod=00000000b43fff31, len=84928, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+qupengchao : pon0 create success
+11930:23:42 [U_busybox][Warn] [ifconfig.c(999)ifconfig] SIOCGIFFLAGS
+init_module: umod=00000000b43fff31, len=42384, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+iprt_data_init success!
+init_module: umod=000000003a3da82f, len=169608, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+init_module: umod=00000000b43fff31, len=48552, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+ethdriver_init....
+g_mii_dev_name[0]  sw
+g_mii_dev_name[1]  pon
+init_module: umod=00000000387e5a16, len=286064, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+init_module: umod=000000007d646389, len=853280, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+Init switch module
+[se_eram_table_check_out_of_depth] cur_bit_offset(8192) is out of range
+[se_eram_table_get_by_sdt_info] para error
+[se_eram_table_check_out_of_depth] cur_bit_offset(8192) is out of range
+[se_eram_table_set_by_sdt_info] para error
+[port_attr_def_route_mode_en_set] port(64) set table ��#_attr_name��(0) fail
+[tm_port_route_mode_set] set fail
+init port route mode fail
+sw_cap.SW_ETH_UNI[1] = 4.
+sw_cap.SW_ETH_UNI[2] = 1.
+sw_cap.SW_ETH_UNI[3] = 2.
+sw_cap.SW_ETH_UNI[4] = 3.
+zy uni num:4
+zy switch all port count:7
+switch config 9132 GPON  mode!
+[yqs]set cpu queue rate limit to 4000pps
+[SW][sw_init_switch] reg hff
+[SW][sw_init_switch] reg ipsec up hff
+[woe_reg_register] enter woe_reg_register!
+[proc_pon_switch_debug_dir_init] success!
+create stati1_turn_thread success.
+Init switch module Success
+[zxic_api_sw_upmode_set]input:upModeInfo is 0x40,new_upmode is 0x40,new_lanup_port is 0 new_wlanup_port is 0
+[zxic_api_sw_upmode_set] done
+init_module: umod=0000000010732097, len=308856, uargs=0000000042edc1bc
+zte_xgpon: magic '4.19.136 SMP mod_unload aarch64' should be '4.19.136+ SMP mod_unload aarch64'
+qupengchao : symname is init_module
+insmod gponsdk_dev
+XGMAC:    VirAddr:0x00000000888fe3a4
+pon mode is xg
+init_module: umod=00000000b43fff31, len=66504, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+gpon_Init ok
+No need to load RTL switch chip driver
+init_module: umod=00000000b43fff31, len=47496, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+GN28L95 read table 0xFF chipname-register success,chipname=0xFF.
+UX3360 read table 0x86 register(0x80~0x85) success,chipname=.
+UX3361 read table 0x87 register(0x80~0x85) success,chipname=UX33631.
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+bsp_chip_probe count=0, r_data=0x00.
+UX3361 found.
+bsp_UX3361_probe 0x51 success!
+Optical select UX3361 mode is MCU.
+vendor name = ZTE_XGPON1ASY
+
+ temp_PN = ��������������������
+
+ optical PN(0x60) = ��������������������
+ optical PN(0x28) = GN28L95
+init_module: umod=00000000b43fff31, len=34880, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+udpwatchd inited!
+kudp  inited!
+init_module: umod=0000000020e6344c, len=332416, uargs=0000000042edc1bc
+dsp_dev: magic '4.19.136 SMP preempt mod_unload ARMv7 p2v8 ' should be '4.19.136+ SMP mod_unload aarch64'
+voip_codec: module PLT section(s) missing
+qupengchao : symname is init_module
+Init codec v2.5(2019-09-18)!
+init_module: umod=000000007c475eba, len=161840, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+P_2833: Setup 0
+DSP device setup OK!
+dsp binding cpu:1
+dsp softirq
+init_module: umod=00000000b43fff31, len=24536, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+G_XGSPON_MODE is 0(XGPON)
+init_module: umod=00000000b43fff31, len=27960, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+GN28L95 read table 0xFF chipname-register success,chipname=0xFF.
+UX3360 read table 0x86 register(0x80~0x85) success,chipname=.
+UX3361 read table 0x87 register(0x80~0x85) success,chipname=UX33631.
+bob chip select is UX3361.
+bsp_mcu_eeprom_mode_select read table register success.
+judge chip select mcu(0x*0) or eeprom(0x*1) mode ! count=0, judge_reg=0xFF.
+bsp_chip_probe count=0, r_data=0x00.
+UX3361 found.
+bob select UX3361 mode is MCU.
+Kmodule GN28L95.ko insmod successfully !
+ bobtest create /userconfig/GN28L95_datas_backup/BOB_CHIP_SELECT
+Bob chip_type: UX3361
+bobtest GET_BOB_CHIP_SELECT OK
+ bobtest create /tmp/UX3361_MCU_MODE
+Bob chip_type: UX3361
+bobtest GET_UX3361_MCU_MODE OK
+WLAN_TMP_MD5SUM_VALUE=59763396073e5206763e651f0f51c5b9
+USERCONFIG_TMP_MD5SUM_VALUE=59763396073e5206763e651f0f51c5b9
+WLAN_NOW_MD5SUM_VALUE=59763396073e5206763e651f0f51c5b9
+USERCONFIG_NOW_MD5SUM_VALUE=59763396073e5206763e651f0f51c5b9
+WLAN_TMP_MD5SUM_VALUE == USERCONFIG_TMP_MD5SUM_VALUE
+WLAN_NOW_MD5SUM_VALUE == USERCONFIG_NOW_MD5SUM_VALUE, everything is OK, leave!
+Bob chip_type: UX3361
+bobtest write_all_datas_to_UX3361,load data from flash to UX3361!
+bobtest table_select_UX3361 128 OK
+bobtest reply_read_reg 162 183 0
+bobtest table_select_UX3361 128 OK
+bobtest write_data_to_UX3361 162 0 123
+bobtest table_select_UX3361 129 OK
+bobtest write_data_to_UX3361 162 128 107
+bobtest table_select_UX3361 130 OK
+bobtest write_data_to_UX3361 162 128 107
+bobtest table_select_UX3361 131 OK
+bobtest write_data_to_UX3361 162 128 107
+bobtest table_select_UX3361 132 OK
+bobtest write_data_to_UX3361 162 128 128
+bobtest table_select_UX3361 133 OK
+bobtest write_data_to_UX3361 162 128 128
+bobtest table_select_UX3361 134 OK
+bobtest write_data_to_UX3361 162 128 43
+bobtest table_select_UX3361 128 OK
+bobtest write_data_to_UX3361 162 128 128
+bobtest table_select_UX3361 128 OK
+bobtest write_all_datas_to_UX3361 duration: 1.223132
+write_all_datas_to_UX3361 finish!!!
+        exit factory mode!
+init_module: umod=00000000b43fff31, len=33672, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+ success : download_init 1354
+init_module: umod=00000000b43fff31, len=38288, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+[kernel upload]:upload init enter
+[kernel upload]:upload init sucess
+IPv6: ADDRCONF(NETDEV_UP): tunTX: link is not ready
+IPv6: ADDRCONF(NETDEV_UP): tapTX: link is not ready
+Memory mapped at address 0xf7f79000.
+Value at address 0x19140240 (0xf7f79240): 0x0
+Written 0x1; readback 0x1
+sky:loop check_and_reinit phy
+region code:0
+region name:
+sky: lan:[4], pots[0], wifi[0]
+sky: could not found config xml [/etc/gponcfg/db_default__novoip_cfg.xml]
+sky: try [/etc/gponcfg/db_default__cfg.xml]
+sky: could not found config xml [/etc/gponcfg/db_default__cfg.xml], use basic default config xml
+===================================================================
+cp /etc/gponcfg/db_default_cfg.xml to /userconfig/cfg/db_default_cfg.xml
+  Database default setting is [current : 0]
+chown: /webpages: No such file or directory
+Failed to set capabilities on file '/bin/ipsec/starter': No such file or directory
+Failed to set capabilities on file '/bin/ipsec/charon': No such file or directory
+model:
+SK-D840N
+softversion:
+V2.0.0
+hardversion:
+V2.0
+full_version:
+SK-D840N_V2.0.0_SVN334042_VID005_DQ000
+*****************pc start********************
+*****************echo 5000 > /proc/sys/vm/min_free_kbytes********************
+11930:23:46 [U_cspd][Warn] [zxicd_main.c(191)wifi_proc_contr] clib_scan_wlan_chip cChipNum=0
+11930:23:46 [U_cspd][Warn] [zxicd_main.c(194)wifi_proc_contr] no wifi
+OSS: start cspd[0x10000]
+chmod: /usr/local/osgi: Read-only file system
+----------------use default wifi testcmd file ------------------------
+/wlan/age.txt exist
+
+skyworth login: [si_lan_eth_filter_init 71] start.
+11930:23:47 [firewall][Error] [fwsc_mgr.c(752)reg_fwsfs_mgr_p] reg_fwsfs_mgr_pdt_cb melon
+11930:23:47 [dss_mgr][Warn] [dss_lla.c(946)si_dss_lla_main] The Dss' lpMsg is null.
+11930:23:47 [osgi_proxy][Warn] [osgi_proxy_mgr.(496)OsgiProxyMain] OSGI_PROXY_PID tUsbDevInfoListShmid shmget init ok!
+11930:23:47 [schedule_reboot][Error] [schedule_reboot(365)schedule_reboot] init_module: umod=00000000b43fff31, len=9768, uargs=0000000042edc1bc
+mx_debug schedule_reboot_init
+qupengchao : symname is init_module
+11930:23:47 [DB][Error] [dbc_mgr_file_xm(3219)zxicDbXMLCreate] zxicDbXMLCreateTblLoad tblname(EASYMESHCONFIG) ptViewParamFun is NULL error.
+11930:23:47 [DB][Error] [dbc_mgr_file_xm(3219)zxicDbXMLCreate] zxicDbXMLCreateTblLoad tblname(UpgFirReboot) ptViewParamFun is NULL error.
+11930:23:47 [DB][Error] [dbc_mgr_file_xm(3219)zxicDbXMLCreate] zxicDbXMLCreateTblLoad tblname(LedTime) ptViewParamFun is NULL error.
+11930:23:47 [DB][Error] [dbc_view_dev_in(231)Get_Wifi_Type] Get_Wifi_Type:e_wifi_type=0x0
+SKY_MODEL_NAME has setted, leave!
+11930:23:47 [DB][Error] [dbc_view_board_(143)GetStrFromFile] pon not found.
+11930:23:47 [DB][Error] [dbc_view_dev_in(351)dbGetPortCapabi] Get pon port failed!
+11930:23:47 [DB][Error] [dbc_view_board_(143)GetStrFromFile] ups not found.
+11930:23:47 [DB][Error] [dbc_view_board_(633)dbDefBoardInfo] GetUpsDevNum failed!
+11930:23:47 [DB][Warn] [dbc_view_telnet(71)is_region_0] sky:init telnetcfg, region is default [True]
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadusercfg chk(0), iRet=-32 Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadbckupcfg chk(0), iRet=-32 Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadcustumcfg iRet=-1 Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadbackupc chk(0), iRet=-32, file[/important_bak/db_backup_cfg_c.xml] Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [e8_vlanbind_mgr][Error] [e8_macbind_mgr.(80)macbind_init_op] macbind init option60 msg queue success
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadusercfg chk(1), iRet=-32 Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadbckupcfg chk(1), iRet=-32 Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loadbackupc chk(1), iRet=-32, file[/important_bak/db_backup_cfg_c.xml] Thu Jan  1 08:00:54 CST 1970
+11930:23:47 [DB][Warn] [dbc_core.c(2814)si_db_save_log_] loaddefcfg init iRet=0,region=0 Thu Jan  1 08:00:55 CST 1970
+11930:23:48 [DB][Warn] [dbc_mgr_init_cf(413)sky_db_init_mob] MobileAppInfo.BooType set to 1
+11930:23:48 [firewall][Error] [fwlevel_mgr.c(760)reg_fwlevel_mgr] reg_fwlevel_mgr_pdt_cb melon
+get regioncode 00000000
+regioncode is 0,run sidbg 1 DB printall 1
+11930:23:48 [cfgchk][Warn] [cfgchk_mgr.c(1750)getwans<3000000005>11930:23:48 [KIGMPSNP][Error] [br_multicast_se(2800)br_config_mc_pa] dev_get_by_name error !
+tatus] tWANDType=65536
+11930:23:48 [cfgchk][Warn] [cfgchk_mgr.c(1756)getwanstatus] tWancList.tGeneralPara.dwCount=0
+11930:23:48 [cfgchk][Error] [cfgchk_mgr.c(426)CfgChk_Init] [CfgChk_Init] failed, no AVAILABLE wan!
+11930:23:48 [ct_userinfo_mgethdrv_dev_ioctl  ,brdev_set.port_id 0 ,brdev_set.name eth0 ,brdev_set.flag 0
+r][Warn] [e8_ctuserinfo_m(3199)si_get_province] now in func si_get_province_map
+11930:23:48 [ct_userinfo_mgr][Error] [e8_ctuserinfo_m(3225)si_get_province] si_get_province_map failed,retcode is -1
+11930:23:48 [ct_userinfo_mgr][Warn] [e8_ctuserinfo_m(3229)si_get_province] Province:CHQ
+[pm_upmode_info_get] UpModeInfo=0x40 upmode=0x40 ponmode_auto_en=0 lanUpPort=0 wlanUpPort=0
+11930:23:48 [ct_userinfo_mgr][Error] [e8_ctuserinfo_m(232)pm_dev_reg_upmo] tUpModeInfo.upMode = 64
+database serial value   1
+=====open serial=====
+11930:23:48 [dss_mgr][Warn] [dss_lla.c(946)si_dss_lla_main] The Dss' lpMsg is null.
+11930:23:48 [qos_mgr][Warn] [qos_mgr.c(9006)si_qq_config]
+11930:23:48 [qos_mgr][Warn] [qos_mgr.c(3802)si_qc_config_al] si_qc_check_view error
+11930:23:48 [route_mgr][Error] [route_mgr.c(2255)si_db_init_defg] si_db_qry_default_rt: no default RT
+11930:23:48 [route_mgr][Warn] [route6_mgr.c(237)si_db_v6_init_d] si_db_qry_default_rt6: no default RT
+[si_lan_eth_filter_start 93] start.
+11930:23:48 [igmpproxy_mgr][Error] [igmp_proxy_mgr.(571)si_igmp_module_] clib_ifs_get_routeif_info Failed
+11930:23:48 [igmpproxy_mgr][Error] [igmp_proxy_mgr.(993)si_igmp_proxy_g] down stream IFcount Is 1
+iptables: Bad rule (does a matching rule exist in that chain?).
+11930:23:48 [srm_mgr][Warn] [srm_mgr.c(317)SrmInit] chmod 666 /dev/ttyAMA0 success!
+11930:23:48 [srm_mgr][Warn] [srm_mgr.c(344)SrmInit] SrmInit g_java_cpulimit=80!
+11930:23:48 [OSS_cspd][Error] [oss_common.c(563)ASEND] ASEND [9ca2] cannot find mgr [raserver][f7da33c4] id[-1]
+11930:23:48 [OSS_cspd][Error] [oss_common.c(563)ASEND] ASEND [9ca2] cannot find mgr [dhcp6s][f7da33cd] id[-1]
+11930:23:48 [OSS_cspd][Error]multivlan_device_event  dev: 000000007700bc24 in melon
+ [oss_common.c(563)ASEND] ASEND [9ca3] cannot find mgr [raserver][f7da33c4] id[-1]
+11930:23:48 [OSS_cspd][Error] [oss_common.c(563)ASEND] ASEND [9ca3] cannot find mgr [dhcp6s][f7da33cd] id[-1]
+11930:23:48 [OSS_cspd][Error] [oss_common.c(563)ASEND] ASEND [9c20] cannot find mgr [dhcps][219019] id[-1]
+11930:23:48 [dns_mgr][Warn] [dns_mgr.c(1683)si_dns_notify_d] Send Notify Message To DHCPServer Failed return error 2147352581
+11930:23:48 [OSS_cspd][Error] [oss_common.c(563)ASEND] ASEND [2311] cannot find mgr [tr069][f7da5b4d] ethdrv_dev_ioctl  ,brdev_set.port_id 1 ,brdev_set.name eth1 ,brdev_set.flag 0
+id[-1]
+11930:23:48 [arp_detect_mgr][Error] [e8_arp_detect_m(664)si_arp_detect_t] Register IFS/VOIP/TR069 error,re register 30 sec later!
+11930:23:48 [arp_detect_mgr][Error] [e8_arp_detect_m(586)si_arp_aging_io] ioctl set error,si_arp_aging_ioctl,-1
+11930:23:48 [cltlmt_mgr][Error] [e8_cltlmt_mgr.c(260)si_asym_registe] si_asym_register is begin
+11930:23:48 [cltlmt_mgr][Error] [e8_cltlmt_mgr.c(313)si_asym_registe] si_asym_register is end
+enter in si_ethx_set_cpu_rps_parameter
+si_ethx_set_cpu_rps_parameter, cpurps: 3
+iptables: Bad rule (does a matching rule exist in that chain?).
+11930:23:48 [cltlmt_mgr][Error] [e8_cltlmt_mgr.c(260)si_asym_registe] si_asym_register is begin
+11930:23:48 [cltlmt_mgr][Error] [e8_cltlmt_mgr.c(313)si_asym_registe] si_asym_register is end
+ip6tables: Bad rule (does a matching rule exist in that chain?).
+ip6tables: Bad rule (does a matching rule exist in that chain?).
+11930:23:49 [ct_userinfo_mgr][Error] [e8_ctuserinfo_m(3171)ctuserinfo_mgr_] g_reg_upmode is 3
+init_module: umod=00000000b43fff31, len=6568, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+usb_led: registering usb led module!
+11930:23:49 [firewall][Warn] [fwdmz_mgr.c(139)si_fwdmz_dmz_le] IsEnable[1]
+11930:23:49 [firewall][Warn] [fwdmz_mgr.c(156)si_fwdmz_dmz_le] DB_ENABLE[0]
+11930:23:49 [OSS_cspd][Warn] [oss_common.c(768)SSEND] WARNING : [00010A00] SSEND  Message[0X9704] to [00010A00]  for sender is equal to receiver
+11930:23:49 [OSS_cspd][Warn] [oss_common.c(768)SSEND] WARNING : [00010A00] SSEND  Message[0X9703] to [00010A00]  for sender is equal to receiver
+11930:23:49 [firewall][Error] [fwsfs_mgr.c(2794)si_fwsfs_schudl] si_fwsfs_schudle_register  filter
+iptables: Bad rule (does a matching rule exist in that chain?).
+enter in si_ethx_set_cpu_rps_parameter
+si_ethx_set_cpu_rps_parameter, cpurps: 3
+ip6tables: Bad rule (does a matching rule exist in that chain?).
+ethdrv_dev_ioctl  ,brdev_set.port_id 2 ,brdev_set.name eth2 ,brdev_set.flag 0
+iptables: Bad rule (does a matching rule exist in that chain?).
+iptables: Bad rule (does a matching rule exist in that chain?).
+11930:23:49 [U_igmp_proxy][Error] [igmp_proxy.c(1603)main] ptr_upstream_ifaceName unspecified
+logcapture open pty success, ptys_name=/dev/ttyp0
+logcapture set_sig_child success!
+ttyp ttyp0: ******kernel ttyconsole : tty_compat_ioctl cmd =541d  arg=0*******
+ethdrv_dev_ioctl  ,brdev_set.port_id 3 ,brdev_set.name eth3 ,brdev_set.flag 0
+IPv6: ADDRCONF(NETDEV_UP): br0: link is not ready
+11930:23:49 [dns_mgr][Error] [dns_mgr.c(761)dns_mgr_start] Start Dmm Process success
+11930:23:49 [U_igmp_proxy][Error] [igmp_proxy.c(1603)main] ptr_upstream_ifaceName unspecified
+11930:23:49 [flowrl_mgr][Error] [e8_flowrl_mgr.c(1753)si_flowrl_mgr_s]  gLan_up=[64],gLan_up_port=[0]
+11930:23:49 [U_busybox][gpondrvCfg1GRegInfoAdapter not support now!
+Warn] [ifconfig.c(999)ifconfig] SIOCGIFFLAGS
+11930:23:49 [gpon_mgr][Error] [pon_gpon_adapte(1087)si_pon_o7state_] pm_get_private_profile_int error iRet=1
+11930:23:49 [lan_eth_filter][Warn] [dbl_api.c(618)zxicDbLstView] dbAPILstView VID(202) RVN(IGD) Err(-4)
+11930:23:49 [cspd_misc][Warn] [product_init.c(148)pdt_proc_init_c] sky: region 0 telnet, root mode
+11930:23:49 [U_igmp_proxy][Error] [igmp_proxy.c(1603)main] ptr_upstream_ifaceName unspecified
+11930:23:49 [U_httpd][Error] [http_main.c(153)main] ************httpd melon before************
+11930:23:49 [U_httpd][Error] [enum2str.c(80)reg_pm_enumstr_] ************reg_pm_enumstr_op_pdt_cb melon**************
+11930:23:49 [U_httpd][Error] [http_main.c(157)main] *************httpd melon after***vendor name = ZTE_XGPON1ASY
+*********
+1193
+ temp_PN = ��������������������
+0:23:49 [brgrp_m
+ optical PN(0x60) = ��������������������
+gr][Error] [brgr optical PN(0x28) = GN28L95
+p_mgr.c(1077)si_brgrp_get_ig]  NO Binding!!!
+WARRNING: i2c_gpio dev already been opened!
+11930:23:49 [optical_mgr][Error] [pon_optical_mgr(2087)si_optical_do_i] open /dev/optical_dev failed!
+11930:23:49 [optical_mgr][Error] [outerphy_mode=5,outerphy_name=phy_RTL8226.
+pon_optical_mgr([outerphy_set_enable]output:port=4,enable=1.
+2034)si_optical_get_] Get dev REGDRV_IOCG_OPTICAL_EXPWF data failed!
+11930:23:49 [optical_mgr][Error] [pon_optical_mgr(1073)si_optical_star] Get si_optical_get_e
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+x_pwr_para data
+ [672  set_portlocate_enable]  g_dhcp_PortLocate=1
+failed!
+11930:23:49 [cspd_misc][Warn] [dhcp4c_opt.c(639)dhcp4c_reg_send] Send code[60]fun[0x1f7d54] is replaced by fun[0x97248]
+11930:23:49 [portlocate][Error] [portLocate_mgr.(174)si_wifi_share_h] tWANCList.dwCount != 1
+11930:23:49 [portlocate][Error] [portLocate_mgr.(312)portlocate_mgr_] ssid2 no bind wanc
+11930:23:49 [portlocate][Warn] [portLocate_mgr.(81)si_wifi_share_c] Enable=1  WanEnable=0  WlanEnable=0  strlen(Account)=0
+11930:23:49 [U_igmp_proxy][Error] [igmp_proxy.c(1603)main] ptr_upstream_ifaceName unspecified
+enter outerphy_set_linkmode.port=4,autoEn=1.speed=1.duplex=1.
+outerphy_mode=5,outerphy_name=phy_RTL8226.
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+11930:23:49 [switch_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(442) VN(IGD) Err(-15)
+11930:23:49 [switch_mgr][Error] [sky_lanup_pmapi(86)sky_pm_skylanup] ge<4000000008>11930:23:50 [Klogfile][Warn] [(1533)KLogThread] KLogThread,dwHalfFilePos:ERR
+t skylanup db error.
+11930:23:49 [switch_mgr][Error] [pon_switch_mgr.(91)si_switch_main] Set Timer 35s
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+11930:23:50 [ifs
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+_mgr][Warn] [ifs_notifier.c(429)si_ifs_regnotif] not found, pid[69889]
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+)
+
+====187====comdev_private_ioctl===recv BRCTL_SIMULATION_CONF ====
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(196)si_ifs_regnotif] repeat Reg Msg[00010d02]
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(196)si_ifs_regnotif] repeat Reg Msg[00010d03]
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(429)si_ifs_regnotif] not found, pid[69890]
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(429)si_ifs_regnotif] not found, pid[69890]
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.cbr0: port 1(eth0) entered blocking state
+(394)zxicDbGetVibr0: port 1(eth0) entered disabled state
+ew] dbAPIGetViewdevice eth0 entered promiscuous mode
+ VID(169) VN(IGDbr0: port 1(eth0) entered blocking state
+.MCABILITY) Err(br0: port 1(eth0) entered forwarding state
+-4)
+11930:23:50 [schedIPv6: ADDRCONF(NETDEV_CHANGE): br0: link becomes ready
+ule_reboot][Error] [schedule_reboot(401)schedule_reboot] mx_debug schedule_reboot_start
+11930:23:50 [schedule_reboot][Error] [schedule_reboot(409)schedule_reboot] mx_debug NO CMCC_DEFAULT_NEIMENG_CFG
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [brgrp_mgr][Error] [brgrp_port_prot(818)si_brgrp_create] create default rule up realIf eth0 defaultRuleProcFuncSize: 5 melon
+br0: port 2(eth1) entered blocking state
+br0: port 2(eth1) entered disabled state
+device eth1 entered promiscuous mode
+br0: port 2(eth1) entered blocking state
+br0: port 2(eth1) entered forwarding state
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH1) Err(-5)
+11930:23:50 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH2) Err(-5)
+br0: port 3(eth2) entered blocking state
+br0: port 3(eth2) entered disabled state
+device eth2 entered promiscuous mode
+br0: port 3(eth2) entered blocking state
+br0: port 3(eth2) entered forwarding state
+11930:23:50 [route_mgr][Error] [route_mgr.c(2255)si_db_init_defg] si_db_qry_default_rt: no default RT
+11930:23:50 [route_mgr][Warn] [route6_mgr.c(237)si_db_v6_init_d] si_db_qry_default_rt6: no default RT
+11930:23:50 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH3) Err(-5)
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [firewall][Warn] [fwsfs_mgr.c(2772)si_fwsfs_schudl] si_fwsfs_schudle_register Repeat Schedule dwObjID:b0003 chItemID:IGD.FWDMZ.FWDMZ1 FAILURE!
+11930:23:50 [firewall][Warn] [fwsfs_mgr.c(2774)si_fwsfs_schudl] dwObjID:b0003 chItemID:IGD.FWDMZ.FWDMZ1
+init_module: umod=00000000b43fff31, len=35312, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+11930:23:50 [brgrp_mgr][Error] [brgrp_mgr.c(1077)si_brgrp_get_ig]  NO Binding!!!
+11930:23:50 [OSS_cspd][Error] [oss_common.c(382)OSSSendAckData] [brgrp_mgr]OSSSendAckData[9613] wAckLen = 38  wAckBuffLen = 0 [sender = 00010902]!!!
+11930:23:50 [brgrp_mgr][Error] [brgrp_port_prot(818)si_brgrp_create] create default rule up realIf eth1 defaultRuleProcFuncSize: 5 minit_module: umod=00000000b43fff31, len=16800, uargs=0000000042edc1bc
+elon
+11930:23:50 [ifs_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(20) VN(IGD.LD1) Err(-5)
+11930:23:50 [ifs_mgr][Warn] [dbl_api.c(39qupengchao : symname is init_module
+4)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:50 [ifs_mgr][Error] [ifs_routeif.c(617)si_ifs_routeif_]         zxicDbGetView fail  ptRouteIF->RouteParam->IF_ID[IGD.LD1]
+you want to kill  srcip: 0xffffffff, sport is 0x5000, dstip is 0xffffffff, dport is 0xc413  ??
+  __nf_conntrack_find_delete_by_port you want to kill   dport is 0xc413 protonum:6
+11930:23:50 [mobile_rm][Warn] [phoneapp_plugm_(2125)get_ip_host_ipv] now in function get_ip_host_ipv46
+11930:23:50 [plugin_process][Error] [plugin_process.(1821)plugin_process_] EV_NORMAL_START
+11930:23:50 [mobile_rm][Warn] [phoneapp_plugm_(2158)get_ip_host_ipv] tWANDType=4
+11930:23:50 [mobile_rm][Warn] [phoneapp_plugm_(2165)get_ip_host_ipv] tWancList.tGeneralPara.dwCount=1
+11930:23:50 [mobiyou want to kill  srcip: 0xffffffff, sport is 0x5000, dstip is 0xffffffff, dport is 0xc413  ??
+le_rm][Warn] [ph  __nf_conntrack_find_delete_by_port you want to kill   dport is 0xc413 protonum:11
+oneapp_plugm_(2174)get_ip_host_ipv] now in loop, time 0
+11930:23:50 [mobile_rm][Warn] [phoneapp_plugm_(2177)get_ip_host_ipv] szInstIdentity=IGD.WD1.WCD1.WCPPP1
+11930:23:50 [mobile_rm][Error] [phoneapp_plugm_(2181)get_ip_host_ipv] plib_ifs_get_routeif_info error !,szInstIdentity=IGD.WD1.WCD1.WCPPP1
+11930:23:50 [mobile_rm][Warn] [phoneapp_plugm_(2216)get_ip_host_ipv] end of function get_ip_host_ipv46
+11930:23:50 [mobile_rm][Error] [rm_mgr.c(1771)rm_Init] cannot get WAN IP! iinit_module: umod=00000000b43fff31, len=14208, uargs=0000000042edc1bc
+n rm_Init,ipmode=0
+11930:23:50 [plugin_process][Warn] [plugin_process.(628)init_start_cplu] init_start_cplugin mkdir failed !!!
+11930:23:50 [explugin_proces][Error] [explugin_proces(169)exPluginProcess] Input is NULL!
+11930qupengchao : symname is init_module
+:23:50 [webd][Error] [my_dmenu.c(1944)init_menu_list] ret====== 0
+11930:23:50 [webd][Error] [my_dmenu.c(1947)init_menu_list] iRet====== 0
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] no menu item with idName:smUSBStor
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] no menu item with idName:smUSBStor
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] no menu item with idName:smUSBStor
+1[br_update_ip] br_ip: 0x0101a8c0
+1930:23:50 [webd][Warn] [my_dmenu.c(869)siLOOPBACK: dev = eth0,ifName  = eth0
+_webd_add_men] no menu item with idNamLOOPBACK: dev = eth0,ifName  = eth0
+e:smUSBStor
+119LOOPBACK: dev = eth0,ifName  = eth0
+30:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] no menu item with idName:smSamba
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] no meLOOPBACK: dev = eth0,ifName  = eth1
+nu item with idNLOOPBACK: dev = eth1,ifName  = eth1
+ame:smServiceSet
+11930:23:50 [webd][Wainit_module: umod=00000000b43fff31, len=6680, uargs=0000000042edc1bc
+rn] [my_dmenu.c(LOOPBACK: dev = eth0,ifName  = eth1
+869)si_webd_add_LOOPBACK: dev = eth1,ifName  = eth1
+men] no menu item wiLOOPBACK: dev = eth0,ifName  = eth1
+LOOPBACK: dev = eth1,ifName  = eth1
+
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_weLOOPBACK: dev = eth0,ifName  = eth2
+bd_add_men] no mLOOPBACK: dev = eth1,ifName  = eth2
+qupengchao : symname is init_module
+enu item with idLOOPBACK: dev = eth2,ifName  = eth2
+Name:smDNSSer
+11930:23:50 [webd][Warn] [my_dmenu.c(869)si_webd_add_men] LOOPBACK: dev = eth0,ifName  = eth2
+no menu item witLOOPBACK: dev = eth1,ifName  = eth2
+h idName:smDNSSeLOOPBACK: dev = eth2,ifName  = eth2
+r
+11930:23:50 [ifs_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(20) VN(IGD.LD1) Err(-5)
+11930:23:50 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VILOOPBACK: dev = eth0,ifName  = eth2
+D(17) VN(IGD.LD1LOOPBACK: dev = eth1,ifName  = eth2
+) Err(-5)
+1193LOOPBACK: dev = eth2,ifName  = eth2
+0:23:50 [net_interrupt_d][Error] [network_interru(33)network_interru] receive EV_INTERFACE_UP,IF_ID = IGD.LD1
+11930:23:50 [net_interrupt_d][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:50 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIgpondrvCfgSfSdAdapter not support now!
+GetView VID(165) VN(IGD.MCGLOBAL) Err(-4)
+11930:23:50 [bandInfo_mgr][Warn] [e8_bandInfo_mgr(621)bandinfo_mgr_st] BandInfo_main SET_TIMER
+11930:23:50 [igmpsnooping_mg][Error] [igmp_snooping_m(1124)si_igmp_del_wan] si_igmp_del_wanlan_up_event get DBVIEW_IGMP_PRODUCT failure!
+11930:23:50 [igmpproxy_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:50 [ifs_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(20) VN(IGD.LD1) Err(-5)
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(196)si_ifs_regnotif] repeat Reg Msg[00011203]
+11930:23:50 [ifs_mgr][Warn] [ifs_notifier.c(196)si_ifs_regnotif] repeat Reg Msg[00011204]
+11930:23:50 [igmpproxy_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Ebr0: port 4(eth3) entered blocking state
+rr(-5)
+11930:2br0: port 4(eth3) entered disabled state
+3:50 [igmpsnoopidevice eth3 entered promiscuous mode
+ng_mg][Warn] [dbbr0: port 4(eth3) entered blocking state
+l_api.c(394)zxicbr0: port 4(eth3) entered forwarding state
+DbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:50 [BCC][Warn] [bcc_entry.c(229)BCC_TaskEntry] Unknown Event=0x00001100 when BCC PowerOn!
+11930rtsp alg change port ok!
+:23:50 [brgrp_mgr][Error] [brgrp_mgr.c(1077)si_brgrp_get_ig]  NO Binding!!!
+11930:23:50 [OSS_cspd][Error] [oss_common.c(382)OSSSendAckData] [brgrp_mgr]OSSSendAckData[9613] wAckLen = 38  wAckBuffLen = 0 [sender = 00010902]!!!
+11930:23:50 [brgrp_mgr][Error] [brgrp_port_prot(818)si_brgrp_create] create default rule up realIf eth2 defaultRuleProcFuncSize: 5 melon
+11930:23:51 [dhcps][Error] [dhcps_mgr.c(229)dhcps_start] skworth:dhcps_start[2]
+11930:23:51 [sys][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyLOOPBACK: dev = eth0,ifName  = eth3
+Name=BootImageNuLOOPBACK: dev = eth1,ifName  = eth3
+m,value=0x0!
+1LOOPBACK: dev = eth2,ifName  = eth3
+1930:23:51 [sys]LOOPBACK: dev = eth3,ifName  = eth3
+[Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=BootImageNum,value=0x0!
+11930:23:51 [sys][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=BootImageNum,value=0x0!
+11930:23:51 [osgid][Warn] [osgid_comm.c(2620)cache_clean] Clean  bundle temp files!
+11init_module: umod=00000000b43fff31, len=5104, uargs=0000000042edc1bc
+LOOPBACK: dev = eth0,ifName  = eth3
+930:23:51 [sys][LOOPBACK: dev = eth1,ifName  = eth3
+Warn] [mtduserapqupengchao : symname is init_module
+LOOPBACK: dev = eth2,ifName  = eth3
+i.c(981)WritePriLOOPBACK: dev = eth3,ifName  = eth3
+vatePro] WRITE_OTHER_MTDDEV leave because of equality!
+11930:23:51 [sys][Warn] [mtduseLOOPBACK: dev = eth0,ifName  = eth3
+rapi.c(1081)WritLOOPBACK: dev = eth1,ifName  = eth3
+ePrivatePro] WRILOOPBACK: dev = eth2,ifName  = eth3
+TE_OTHER_MTDDEV LOOPBACK: dev = eth3,ifName  = eth3
+end-4 pKeyName=BootImageNum,value=0x0!
+11930:23:51 [omci][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=DownloadState, value=ffffff01!
+11930:23:51 [omci][Warn] [mtduserapi.c(807)GetPrivateProfi] end value=3!
+11930:23:51 [omci][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=LastBooting, value=ffffff01!
+11930:23:51 [omci][Warn] [mtduserapi.cinit_module: umod=00000000b43fff31, len=11112, uargs=0000000042edc1bc
+(807)GetPrivatePrqupengchao : symname is init_module
+ofi] end value=0!
+11930:23:51 [omci][Warn] [mtduserapi.c(694)GetPrivateProfi] start pKeyName=IsOmciUpgrading, value=ffffff01!
+11930:23:51 [omci][Warn] [mtduserapi.c(807)GetPrivateProfi] end value=ffffff01!
+11930:23:51 [omci][Error] [pon_upgrade_pma(216)pm_get_private_] pm_get_private_profile_int: GetPrivateProfileInt FAILURE!
+11930:23:51 [sys][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=DownloadState,value=0x3!
+11930:23:51 [sys][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=DownloadState,value=0x3!
+11930:23:51 [sys][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=DownloadState,value=0x3!
+11930:23:51 [sys][Warn] [mtduserapi.c(981)WritePrivatePro] WRITE_OTHER_MTDDEV leave because of equality!
+11930:23:51 init_module: umod=00000000b43fff31, len=11584, uargs=0000000042edc1bc
+[sys][Warn] [mtduserapi.c(1081)WritePrivatePro] qupengchao : symname is init_module
+WRITE_OTHER_MTDDEV end-4 pKeyName=DownloadState,value=0x3!
+11930:23:51 [sys][Warn] [pon_upgrade_pma(168)pm_write_privat] WRITE_OTHER_MTDDEV CmWritePrivateProfileInt pKeyName=LastBooting,value=0x0!
+11930:23:51 [sys][Warn] [mtduserapi.c(962)WritePrivatePro] WRITE_OTHER_MTDDEV start-1 pKeyName=LastBooting,value=0x0!
+11930:23:51 [sys][Warn] [mtduserapi.c(976)WritePrivatePro] WRITE_OTHER_MTDDEV enter cspLock-2 pKeyName=LastBooting,value=0x0!
+11930:23:51 [sys][Warn] [mtduserapi.c(981)WritePrivatePro] WRITE_OTHER_MTDDEV leave because of equality!
+11930:23:51 [simulation_mgr][Warninit_module: umod=00000000b43fff31, len=8280, uargs=0000000042edc1bc
+1qupengchao : symname is init_module
+1930:23:51 [ctsgw_wlan_set][Warn] [ctsgw_proxy_mai(580)ctsgw_wlan_set_] ctsgw_wlan_set_main receive EV_NORMAL_START!
+11930:23:51 [optical_mgr][Error] [pon_optical_mgr(371)si_optical_proc]  ASynMsg: msg id = 0xe701
+11930:23:51 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:51 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(169) VN(IGD.MCABILITY) Err(-4)
+11930:23:51 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPinit_module: umod=00000000b43fff31, len=9680, uargs=0000000042edc1bc
+IGetView VID(17) VN(IGD.LDqupengchao : symname is init_module
+1.ETH4) Err(-5)
+11930:23:51 [ifs_mgr][Warn] [ifs_notifier.c(196)si_ifs_regnotif] repeat Reg Msg[00010802]
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(176)lmASynMsg] ---------------EV_INTERFACE_UP----------------
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(180)lmASynMsg] WanLanPrority:2 (1:wan,2:lan), IF:IGD.LD1.ETH1, IFType:2(1:route, 2:br)
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(181)lmASynMsg] g_alreadybind=0
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(176)lmASynMsg] ---------------EV_INTERFACE_UP----------------
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(180)lmASynMsg] WanLanPrority:2 (1:wan,2init_module: umod=00000000b43fff31, len=4720, uargs=0000000042edc1bc
+:lan), IF:IGD.LD1.ETH2, qupengchao : symname is init_module
+IFType:2(1:route, 2:br)
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(181)lmASynMsg] g_alreadybind=0
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(176)lmASynMsg] ---------------EV_INTERFACE_UP----------------
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(180)lmASynMsg] WanLanPrority:2 (1:wan,2:lan), IF:IGD.LD1.ETH3, IFType:2(1:route, 2:br)
+11930:23:51 [dhcps][Error] [dhcps_recv_pack(660)dhcps_handle_wa] ProcWANLANUpMsg, LAND_ID[IGD.LD1.ETH1]
+11930:23:51 [lm_mgr][Warn] [lm_mgr.c(181)lmASynMsg] g_alreadybind=0
+11930:23:51 [route_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH2) Err(-5)
+11930:23:51 [route_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH3) Err(-5)
+11930:23:51 [brgrp_mgr][Error] [brgrp_mgr.c(1077)si_brgrp_get_ig]  NO Binding!!!
+11930:23:51 [OSS_cspd][Error] [oss_common.c(382)OSSSendAckData] [brgrp_mgr]OSSSendAckData[9613] wAckLen = 38  wAckBuffLen = 0 [sender = 00010902]!!!
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1.ETH1 if up
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1.ETH1 wan: ALL_WAN event: 0
+11930:23:51 [route_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1.ETH2 if up
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1.ETH2 wan: ALL_WAN event: 0
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1.ETH3 if up
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1.ETH3 wan: ALL_WAN event: 0
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1 if up
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1 wan: ALL_WAN event: 0
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1.ETH4 if up
+11930:23:51 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1.ETH4 wan: ALL_WAN event: 0
+11930:23:51 [route_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1.ETH4) Err(-5)
+11930:23:52 [ifs_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:52 [ifs_mgr][Error] [ifs_routeif.c(617)si_ifs_routeif_]         zxicDbGetView fail  ptRouteIF->RouteParam->IF_ID[IGD.LD1]
+11930:23:52 [ifs_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(20) VN(IGD.LD1) Err(-5)
+11930:23:52 [qos_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:52 [route_mgr][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:52 [brgrp_mgr][Error] [brgrp_port_prot(818)si_brgrp_create] create default rule up realIf br0 defaultRuleProcFuncSize: 5 melon
+11930:23:52 [lm_mgr][Warn] [lm_mgr.c(176)lmASynMsg] ---------------EV_INTERFACE_UP----------------
+11930:23:52 [lm_mgr][Warn] [lm_mgr.c(180)lmASynMsg] WanLanPrority:2 (1:wan,2:lan), IF:IGD.LD1, IFType:1(1:route, 2:br)
+11930:23:52 [lm_mgr][Warn] [lm_mgr.c(181)lmASynMsg] g_alreadybind=1
+11930:23:52 [net_interrupt_d][Error] [network_interru(33)network_interru] receive EV_INTERFACE_UP,IF_ID = IGD.LD1
+11930:23:52 [brgrp_mgr][Error] [brgrp_mgr.c(1077)si_brgrp_get_ig]  NO Binding!!!
+11930:23:52 [OSS_cspd][Error] [oss_common.c(382)OSSSendAckData] [brgrp_mgr]OSSSendAckData[9613] wAckLen = 38  wAckBuffLen = 0 [sender = 00010902]!!!
+11930:23:52 [binding_mgr][Error] [binding_mgr.c(2864)si_binding_set_] lan IGD.LD1 if up
+11930:23:52 [net_interrupt_d][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(17) VN(IGD.LD1) Err(-5)
+11930:23:52 [igmpsnooping_mg][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(165) VN(IGD.MCGLOBAL) Err(-4)
+11930:23:52 [igmpsnooping_mg][Error] [igmp_snooping_m(1124)si_igmp_del_wan] si_igmp_del_wanlan_up_event get DBVIEW_IGMP_PRODUCT failure!
+11930:23:52 [binding_mgr][Error] [binding_mgr.c(1569)si_binding_set_] hunan pro lan: IGD.LD1 wan: ALL_WAN event: 0
+11930:23:52 [raserver][Warn] [dbl_api.c(394)zxicDbGetView] dbAPIGetView VID(22) VN() Err(-5)
+11930:23:52 [OSS_cspd][Warn] [oss_sche.c(897)RunProcess] RunProcess process[firewall] Event[0x1103] dwUsedTicks[356]
+open DSP_TRACE driver!
+open DSP_dev driver!
+no more run trace
+UDP MOD START
+init_module: umod=00000000e2a4a492, len=306768, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+[usr_line_si][USLPUT0]SLC:User SLIC Driver Siliconlab V3.0.0 Init Finish.
+
+usrline_scan bind cpu:1.
+[usr_line_si][USLPUT3]
+ si_usrline_ioctl cmd=1
+slic_rst_gpio 6 pull down
+[usr_line_si][USLPUT0]No Siliconlab chip need to be initialized!!
+[usr_line_si][USLPUT0]si_usrline_ioctl port:0 is disable now!
+11930:23:53 [fm_mgr][Warn] [fm_mgr.c(5809)si_fm_igd_serve] added one igd ftp account instance success(1)!
+11930:23:53 [samba][Warn] [samba_mgr.c(484)sambaIgdServerI] added one igd samba account instance success(1)!
+11930:23:53 [srm_mgr][Error] [srm_mgr.c(160)zram_exec] start zram to save memory!
+init_module: umod=00000000b43fff31, len=32432, uargs=0000000042edc1bc
+qupengchao : symname is init_module
+zram: Added device: zram0
+zram0: detected capacity change from 0 to 62914560
+11930:23:53 [OSS_httpd][Warn] [oss_sche.c(897)RunProcess] RunProcess process[webd] Event[0x1100] dwUsedTicks[308]
+11930:23:53 [tr064][Error] [tr64_actStaticI(68)si_tr069_tr64_r] TR64:Read config file g_error !
+Adding 61436k swap on /dev/zram0.  Priority:-2 extents:1 across:61436k SS
+11930:23:54 [tr069][Warn] [rpc_methods.c(270)si_tr069_rpc_in] Reboot Success send EV_TR069_ALARM_EVENT !!!
+11930:23:54 [tr069][Warn] [tr069_main.c(347)si_tr069_init] VOIP Control init by TR069
+11930:23:54 [tr069][Error] [dns_pmapi.c(856)pm_dns_set_conf] pm_dns_set_config begin inst: IGD  ipv6DnsWanc:  ipv4DnsWanc:
+11930:23:54 [tr069][Error] [dns_pmapi.c(645)assign_server_i] ZXIC_ISSET(ptDnsConf->tIPv6DNSConfigType): 1  ZXICGET_ENUM(ptDnsConf->tIPv6DNSConfigType): 2ZXIC_ISSET(ptDnsConf->tIPv4DNSConfigType): 0 ZXICGET_ENUM(ptDnsConf->tIPv4DNSConfigType): 0
+11930:23:54 [tr069][Error] [dns_pmapi.c(797)save_dns_conf_i] ZXICGET_IPV6(tNewDNSView.tSerIPv6Address1): 0:0:0:0 ZXICGET_IPV6(tNewDNSView.tSerIPv6Address2): 0:0:0:0
+11930:23:54 [tr069][Error] [dns_pmapi.c(812)save_dns_conf_i] ZXICGET_IP(tNewDNSView.tSerIPAddress1): 0 ZXICGET_IP(tNewDNSView.tSerIPAddress2): 0
+11930:23:54 [tr069][Error] [dns_pmapi.c(881)pm_dns_set_conf] tDevConf.sDomainName:  ZXICGET_STR(ptDnsConf->tDomainName:
+11930:23:54 [dhcps][Error] [dhcps_mgr.c(399)DhcpsASynMsg]
+ ERROR, PID [dhcps] ,async event [0x9c20] map fun is unknow
+11930:23:55 [telnetd][Error] [cmcc_product.c(1567)TelnetdActionWi] ==TelnetdActionWithCfgSprtwl!==
+11930:23:55 [telnetd][Error] [cmcc_product.c(1572)TelnetdActionWi] do action with cfg:enable=1,wanenable=0,lanenable=1,port=23,port=23,maxcon=5,ProcType=0
+11930:23:56 [telnetd][Error] [cmcc_product.c(1567)TelnetdActionWi] ==TelnetdActionWithCfgSprtwl!==
+11930:23:56 [telnetd][Error] [cmcc_product.c(1572)TelnetdActionWi] do action with cfg:enable=1,wanenable=0,lanenable=1,port=23,port=23,maxcon=5,ProcType=0
+11930:23:56 [telnetd][Error] [cmcc_product.c(1567)TelnetdActionWi] ==TelnetdActionWithCfgSprtwl!==
+11930:23:56 [telnetd][Error] [cmcc_product.c(1572)TelnetdActionWi] do action with cfg:enable=1,wanenable=0,lanenable=1,port=23,port=23,maxcon=5,ProcType=0
+11930:23:56 [telnetd][Error] [cmcc_product.c(1567)TelnetdActionWi] ==TelnetdActionWithCfgSprtwl!==
+11930:23:56 [telnetd][Error] [cmcc_product.c(1572)TelnetdActionWi] do action with cfg:enable=1,wanenable=0,lanenable=1,port=23,port=23,maxcon=5,ProcType=0
+11930:23:56 [telnetd][Error] [cmcc_product.c(1567)TelnetdActionWi] ==TelnetdActionWithCfgSprtwl!==
+11930:23:56 [telnetd][Error] [cmcc_product.c(1572)TelnetdActionWi] do action with cfg:enable=1,wanenable=0,lanenable=1,port=23,port=23,maxcon=5,ProcType=0
+11930:23:57 [qos_mgr][Warn] [fw_api.c(136)clib_fw_ffe_cle] ffe clear, pid name = qos_mgr
+11930:24:03 [ct_userinfo_mgr][Warn] [e8_ctuserinfo_m(3117)si_ctuserinfo_m] Operat Dns Cheat
+11930:24:03 [ct_userinfo_mgr][Warn] [e8_ctuserinfo_m(2411)si_ctuserinfo_s] si_ctuserinfo_set_register_status2_br bEnable 0
+11930:24:03 [ct_userinfo_mgr][Error] [e8_ctuserinfo_m(2428)si_ctuserinfo_s] do ioctl to bridge fail
+11930:24:08 [U_sk_test][Error] [mtduserapi.c(1194)SkyGetPrivatePr] pKeyName==recoveredcfgcmd!
+11930:24:08 [U_sk_test][Error] [mtduserapi.c(1230)SkyGetPrivatePr] haha
+11930:24:08 [U_sk_test][Error] [mtduserapi.c(1236)SkyGetPrivatePr] error!
+11930:24:20 [schedule_reboot][Error] [schedule_reboot(166)calc_uptime_tim]  The SNTP time is not synchronized. Procedure
+11930:24:21 [osgid][Error] [osgid_comm.c(1737)check_java_excp] check_java_excp_dir_is_overflow /java_excp files'size is 0 B
+11930:24:24 [tr069][Warn] [tr069_main.c(1345)si_tr069_recv_t] TIMER7 Success send EV_TR069_ALARM_EVENT !!!
+11930:24:24 [OSS_httpd][Error] [oss_timer.c(677)DeleteRelTimer] DeleteRelTimer ptmcb->pno = 0x00000000  CurPID = 0x00030200
+11930:24:24 [OSS_httpd][Error] [oss_timer.c(1240)EXTRA_KILL_TIME] [tr069] call EXTRA_KILL_TIMER() delete timer error
+11930:24:24 [tr069][Warn] [e8_pdt_tr069_in(785)E8ComRecvTr069A] Receive EV_TR069_ALARM_EVENT:alarmno=104001,status= 1.
+11930:24:24 [tr069][Warn] [e8_pdt_tr069_in(787)E8ComRecvTr069A] device reboot alarmNumber(id)=104001, status= 1.
+11930:24:24 [tr069][Error] [e8_pdt_tr069_in(2913)si_tr069_unconf] Yes,we have found the restart alarm 104001!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+11930:24:31 [osgid][Warn] [osgid_comm.c(1850)OSGiDCommMainTi] fopen flag file fp=-193985072
+11930:24:31 [osgid][Warn] [osgid_comm.c(1879)OSGiDCommMainTi] JamVM and OSGiFramework have rebooted! No need to restart JamVM and_OSGiFramework!
+11930:24:31 [osgid][Warn] [osgid_comm.c(1889)OSGiDCommMainTi] JamVM and OSGiFramework delay 60s to restart!
+11930:24:31 [osgid][Warn] [osgid_comm.c(1807)Osgi_check_memf] start to check freemem
+11930:24:31 [osgid][Warn] [osgid_comm.c(1812)Osgi_check_memf] freemem is more than 70000,startosgiframework
+11930:24:31 [osgid][Warn] [osgid_comm.c(3022)CheckUnfinished] CheckUnfinishedPreinstall,need force reinstall plugin,clear bundle DB
+11930:24:31 [osgid][Warn] [osgid_comm.c(2893)StartOSGiFremaw] StartOSGiFremawork,1st check kill_java_no_restart_flag:0
+11930:24:31 [osgid][Warn] [osgid_comm.c(3034)CmCMCCOSGICheck] java pid = -1
+11930:24:31 [osgid][Warn] [osgid_comm.c(3037)CmCMCCOSGICheck] CmCMCCOSGICheckJavaExist,FALSE
+11930:24:31 [osgid][Warn] [osgid_comm.c(2947)StartOSGiFremaw] StartOSGiFremawork,fork!
+11930:24:31 [osgid][Warn] [osgid_comm.c(2964)StartOSGiFremaw] cmd is [java -noverify -Dfile.encoding=UTF-8 -Xcompactalways -Dsun.zip.disableMemoryMapping=true -Duser.name=java -Duser.timezone=GMT+8  -XX:ErrorFile=/usr/data/java_excp_log/java_error_621.log -Djava.security.policy=/usr/local/osgi/local/j2re/lib/security/private.policy -Dorg.osgi.framework.security="osgi"  -Xms48M -Xmx128M -Xss256K -jar /usr/local/osgi/local/osgi/felix/bin/felix.jar&]
+11930:24:31 [osgid][Warn] [osgid_comm.c(3034)CmCMCCOSGICheck] java pid = 2318
+11930:24:31 [osgid][Warn] [osgid_comm.c(3042)CmCMCCOSGICheck] CmCMCCOSGICheckJavaExist,TRUE
+11930:24:31 [osgid][Warn] [osgid_comm.c(1954)OSGiDCommMainTi] Timer5Event, start java file exist, delete it!
+11930:24:47 [upgrade_mgr][Error] [upgrade_product(3611)upgradeProcTime] Start to sync version !
+11930:24:47 [upgrade_mgr][Warn] [upgrade_product(3636)upgradeProcTime] never comp upgrade, not need sync !
+11930:24:48 [DB][Warn] [dbc_core.c(499)DBCoreTimer3Eve] filedecrymd5(backupcfgc) iRet=-32
+11930:24:50 [schedule_reboot][Error] [schedule_reboot(166)calc_uptime_tim]  The SNTP time is not synchronized. Procedure
+11930:24:53 [DB][Warn] [dbc_mgr_cp_cfg.(891)zxicDbFileMD5Sa] fread /var/tmp/md5dbcopydest10100 error
+11930:24:53 [DB][Warn] [dbc_core.c(404)DBCoreTimer2Eve] dbBackupUsrCfgC[0].
+
