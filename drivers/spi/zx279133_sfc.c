@@ -118,10 +118,10 @@ static int zx_sfc_stop(struct zx_sfc *sfc)
  * and releases the chip select within microseconds of the last clock.  These
  * knobs reproduce that pacing without a rebuild per rung.
  *
- * H5 rungs 1 and 2 showed that delaying either side alone does not help, so a
- * third knob covers the one action H4a never reproduced: the per-op
- * regmap_update_bits() on the SFC clock register (lsp0+0x2c, DT
- * 'zte,spi-chipselect') that runs microseconds before TRIGGER=1.
+ * H5 rungs 1 and 2 showed that delaying either side alone does not help. The
+ * route knobs skip CS selection or delay descriptor programming, respectively.
+ * The CS route shares lsp0+0x2c with the SFC clocks and reset; only a route
+ * change now writes that register. Keep these knobs until target validation.
  */
 static void zx_sfc_exp_delay(const char *name)
 {
@@ -252,10 +252,24 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 		goto out;
 	}
 	if (sfc->chipselect_map && !env_get_ulong("zx_skip_cs_map", 10, 0)) {
-		ret = regmap_update_bits(sfc->chipselect_map, sfc->chipselect_offset,
-					 sfc->chipselect_mask, 0);
+		u32 value;
+
+		/*
+		 * The route shares a register with SFC clocks and reset. U-Boot's
+		 * regmap_update_bits() writes even if CS0 is already selected;
+		 * avoid that redundant write immediately before each transfer.
+		 */
+		ret = regmap_read(sfc->chipselect_map, sfc->chipselect_offset,
+				  &value);
 		if (ret)
 			goto out;
+		if (value & sfc->chipselect_mask) {
+			ret = regmap_write(sfc->chipselect_map,
+					   sfc->chipselect_offset,
+					   value & ~sfc->chipselect_mask);
+			if (ret)
+				goto out;
+		}
 	}
 	zx_sfc_exp_delay("zx_pre_desc_ms");
 

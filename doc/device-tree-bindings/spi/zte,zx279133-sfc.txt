@@ -45,8 +45,11 @@ Optional controller property
 ----------------------------
 - zte,spi-chipselect: <&syscon offset mask>, exactly the Linux tuple format.
   The offset must be aligned to four bytes; mask must have exactly one bit set.
-  Before each transaction the driver clears the mask to select CS0, preserving
-  all other register bits. Linux's tuple is <&lsp0_clk 0x2c 0x20000000>.
+  Before each transaction the driver reads the route and clears the mask only
+  if it is set, selecting CS0 while preserving all other register bits. An
+  already-selected CS0 must not cause a write: the route shares a register with
+  SFC clocks and reset, and U-Boot's regmap_update_bits() writes even when the
+  value is unchanged. Linux's tuple is <&lsp0_clk 0x2c 0x20000000>.
   In U-Boot the board uses <&lsp0_syscon 0x2c 0x20000000>; lsp0_syscon must
   resolve to a syscon register map for the same LSP0 bank. If the property
   is absent, firmware must already have selected CS0; the driver does not
