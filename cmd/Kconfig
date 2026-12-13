@@ -2304,6 +2304,32 @@ config CMD_HTTPD
 	  service supports RAM uploads and downloads, command execution, and
 	  boot or reset actions.
 
+config HTTPD_RAM_BOOT_ONLY
+	bool "Restrict httpd to board-validated RAM boot"
+	depends on CMD_HTTPD
+	select LMB
+	help
+	  Offer only a RAM image upload, explicit RAM boot and return to the
+	  serial console. Disable management, downloads and all storage writes.
+	  The board must implement board_httpd_boot_uploaded() to validate the
+	  complete image and board compatibility before booting it. The default
+	  hook rejects every image.
+
+config HTTPD_RAM_BOOT_ADDR
+	hex "Fixed httpd RAM upload address"
+	depends on HTTPD_RAM_BOOT_ONLY
+	default SYS_LOAD_ADDR
+	help
+	  Fixed upload address, independent of the loadaddr environment variable.
+	  The complete upload must fit in free LMB-managed RAM.
+
+config HTTPD_RAM_BOOT_MAX_SIZE
+	hex "Maximum httpd RAM upload size"
+	depends on HTTPD_RAM_BOOT_ONLY
+	default 0x02000000
+	help
+	  Maximum accepted upload size in bytes, also enforced by the server.
+
 config HTTPD_DHCP_SERVER
 	bool "DHCP server for httpd"
 	depends on CMD_HTTPD

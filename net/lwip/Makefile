@@ -11,7 +11,13 @@ obj-$(CONFIG_CMD_NFS) += nfs.o
 obj-$(CONFIG_CMD_TFTPBOOT) += tftp.o
 obj-$(CONFIG_WGET) += wget.o
 
-$(obj)/httpd_page.c: $(src)/httpd-page.html FORCE
+ifeq (y,$(CONFIG_HTTPD_RAM_BOOT_ONLY))
+httpd-page-source := httpd-ram-page.html
+else
+httpd-page-source := httpd-page.html
+endif
+
+$(obj)/httpd_page.c: $(src)/$(httpd-page-source) FORCE
 	$(call if_changed,bin2c,httpd_page)
 
 targets += httpd_page.c

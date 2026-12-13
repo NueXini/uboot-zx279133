@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZWRT RAM 救援 / RAM recovery</title>
+<style>
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;line-height:1.6}
+body{max-width:720px;margin:3rem auto;padding:0 1.2rem;background:#16202a;color:#edf2f7}
+h1{font-size:1.65rem}main{padding:1.5rem;border:1px solid #526375;border-radius:12px;background:#202e3c}
+p{margin:.8rem 0}.muted{color:#bac8d6}label{display:block;font-weight:600;margin-top:1.5rem}
+input{display:block;max-width:100%;margin:.75rem 0}button{padding:.7rem 1rem;margin:.4rem .4rem .4rem 0;border:1px solid #9ab6cf;border-radius:6px;background:#355570;color:white;font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#boot{background:#236047}progress{width:100%;height:1.2rem}
+#status,#error,#output{white-space:pre-wrap;overflow-wrap:anywhere}#status{min-height:3em}#error{color:#ffb5b5}#output{max-height:20rem;overflow:auto;font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>ZWRT RAM 救援 / RAM recovery</h1>
+<p id="device" class="muted">正在连接服务… / Connecting to the service…</p>
+<main>
+<p>选择适用于本机的 <strong>ZWRT initramfs .itb</strong> 镜像。上传完成后，点击“RAM 启动”，由设备校验镜像和板型并从内存启动。</p>
+<p class="muted">Choose a ZWRT initramfs .itb for this board. After uploading, select RAM boot. The board validates the image and board compatibility before booting from RAM.</p>
+<p>此阶段仅在 RAM 中运行，不写入闪存。 / This stage runs in RAM without writing flash.</p>
+<label for="image">1. 选择镜像 / Choose image</label>
+<input id="image" type="file" accept=".itb" disabled>
+<p id="limit" class="muted"></p>
+<button id="upload" type="button" disabled>2. 上传 / Upload</button>
+<progress id="progress" value="0" max="100" aria-label="上传进度 / Upload progress"></progress>
+<p id="percent" class="muted">0%</p>
+<button id="boot" type="button" disabled>3. RAM 启动 / RAM boot</button>
+<button id="exit" type="button" disabled>返回串口 / Return to serial</button>
+<p id="status" role="status" aria-live="polite"></p>
+<p id="error" role="alert"></p>
+<pre id="output" aria-label="设备输出 / Device output"></pre>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+let maxSize = 0;
+let readyId = null;
+let working = true;
+let online = false;
+function controls() {
+  el('image').disabled = working || !online;
+  el('upload').disabled = working || !online || !el('image').files.length;
+  el('boot').disabled = working || !online || readyId === null;
+  el('exit').disabled = working || !online;
+}
+function status(text) { el('status').textContent = text; }
+function fail(error) {
+  el('error').textContent = '错误 / Error: ' + error.message;
+}
+function clearError() { el('error').textContent = ''; }
+async function api(path, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : {'Content-Type': 'application/json'},
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store', signal: controller.signal
+    });
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || 'HTTP ' + response.status);
+    return data;
+  } finally { clearTimeout(timer); }
+}
+function showResult(task) {
+  el('output').textContent = task.output || '';
+  readyId = task.upload_ready && Number.isInteger(task.upload_id) ? task.upload_id : null;
+}
+async function waitTask(id) {
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    const task = await api('/api/task');
+    if (task.id !== id) throw new Error('任务已被其他请求替换，请刷新页面。 / Task changed; reload this page.');
+    showResult(task);
+    if (task.state === 'done') {
+      if (task.code) throw new Error('设备校验或启动失败，代码 ' + task.code + '；请查看设备输出并重新上传。 / Board validation or boot failed; see device output and upload again.');
+      return task;
+    }
+    if (!task.busy) throw new Error('任务未完成，请刷新页面。 / Task did not complete; reload this page.');
+  }
+}
+el('image').addEventListener('change', () => {
+  readyId = null;
+  clearError();
+  el('progress').value = 0;
+  el('percent').textContent = '0%';
+  status('请上传所选镜像。 / Upload the selected image.');
+  controls();
+});
+el('upload').addEventListener('click', async () => {
+  const file = el('image').files[0];
+  clearError();
+  if (!file || !/\.itb$/i.test(file.name) || !file.size || file.size > maxSize) {
+    fail(new Error('请选择非空 ZWRT initramfs .itb，大小须在上限以内。 / Choose a nonempty ZWRT initramfs .itb within the size limit.'));
+    return;
+  }
+  working = true;
+  readyId = null;
+  controls();
+  el('output').textContent = '';
+  el('progress').value = 0;
+  el('percent').textContent = '0%';
+  status('正在上传到 RAM… / Uploading to RAM…');
+  try {
+    const task = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.timeout = 300000;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) {
+          const value = Math.floor(event.loaded * 100 / event.total);
+          el('progress').value = value;
+          el('percent').textContent = value + '%';
+        }
+      };
+      xhr.onerror = () => reject(new Error('上传连接中断；请重新上传。 / Upload connection lost; upload again.'));
+      xhr.ontimeout = () => reject(new Error('上传超时；请重新上传。 / Upload timed out; upload again.'));
+      xhr.onabort = () => reject(new Error('上传已中止。 / Upload aborted.'));
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          if (xhr.status !== 200 || data.error) throw new Error(data.error || 'HTTP ' + xhr.status);
+          if (data.code || !data.upload_ready) throw new Error('服务未接受完整镜像，请重新上传。 / Service did not accept a complete image; upload again.');
+          resolve(data);
+        } catch (error) { reject(error); }
+      };
+      xhr.send(file);
+    });
+    showResult(task);
+    el('progress').value = 100;
+    el('percent').textContent = '100%';
+    status('上传完成。点击“RAM 启动”执行板级校验并启动。 / Upload complete. Select RAM boot to validate and boot.');
+  } catch (error) {
+    readyId = null;
+    status('上传未确认完成，请重新上传。 / Upload was not confirmed; upload again.');
+    fail(error);
+  } finally { working = false; controls(); }
+});
+el('boot').addEventListener('click', async () => {
+  if (readyId === null) return;
+  const id = readyId;
+  working = true;
+  readyId = null;
+  clearError();
+  controls();
+  status('正在请求板级校验和 RAM 启动，请同时查看串口。 / Requesting board validation and RAM boot; monitor the serial console.');
+  try {
+    const task = await api('/api/task', {operation: 'boot-upload', upload_id: id});
+    await waitTask(task.id);
+    status('任务结束，请查看串口。 / Task finished; check the serial console.');
+  } catch (error) {
+    readyId = null;
+    status('启动若已接管设备，HTTP 会断开，请查看串口。若仍在救援服务，可重新上传。 / HTTP disconnects when boot takes over; check serial. If recovery remains active, upload again.');
+    fail(error);
+  } finally { working = false; controls(); }
+});
+el('exit').addEventListener('click', async () => {
+  working = true;
+  clearError();
+  controls();
+  try {
+    await api('/api/task', {operation: 'exit'});
+    readyId = null;
+    online = false;
+    status('已请求返回串口，请在串口继续操作。 / Return to serial requested; continue on the serial console.');
+  } catch (error) { fail(error); }
+  finally { working = false; controls(); }
+});
+async function init() {
+  try {
+    const [device, task] = await Promise.all([api('/api/device'), api('/api/task')]);
+    maxSize = device.max_upload_size;
+    if (!device.ram_boot_only || !Number.isSafeInteger(maxSize) || maxSize <= 0) {
+      throw new Error('设备未提供有效的 RAM 救援配置。 / Device has no valid RAM recovery configuration.');
+    }
+    el('device').textContent = device.model + ' · ' + device.version;
+    el('limit').textContent = '最大镜像 / Maximum image: ' + maxSize + ' bytes (' + (maxSize / 1048576).toFixed(1) + ' MiB)';
+    online = true;
+    showResult(task);
+    if (task.busy) {
+      if (task.state === 'queued' || task.state === 'running') {
+        status('正在等待设备任务… / Waiting for the device task…');
+        showResult(await waitTask(task.id));
+      } else {
+        online = false;
+        throw new Error('设备正在接收其他上传，请稍后刷新页面。 / Another upload is active; reload later.');
+      }
+    }
+    if (task.code && task.state === 'done') {
+      throw new Error('上次设备任务失败，代码 ' + task.code + '；请查看输出并重新上传。 / Previous device task failed; see output and upload again.');
+    }
+    status(readyId === null ? '请选择 ZWRT initramfs .itb。 / Choose a ZWRT initramfs .itb.' : 'RAM 中已有完整上传；点击“RAM 启动”校验并启动，或选择新镜像上传。 / A complete upload is in RAM. Select RAM boot, or choose and upload a new image.');
+  } catch (error) {
+    fail(error);
+    if (!online) status('无法连接救援服务，请检查网络并刷新页面。 / Cannot connect to recovery; check the network and reload.');
+  } finally { working = false; controls(); }
+}
+init();
+</script>
+</body>
+</html>

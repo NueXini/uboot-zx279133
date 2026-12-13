@@ -127,18 +127,22 @@ static bool stop_requested;
 static u32 upload_id, task_id;
 static ulong buffer_addr;
 static size_t buffer_size;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static phys_addr_t flash_all_alloc_addr;
 static size_t flash_all_alloc_size;
+static char env_key[128], env_value[512];
+static struct http_storage_request storage_request;
+#endif
 static bool flash_all_upload_ready;
 static unsigned int downloads, replies;
 static bool backup_ready;
 static ulong backup_at;
-static char env_key[128], env_value[512];
-static struct http_storage_request storage_request;
 static struct http_storage_request backup_request;
 static struct udevice *http_eth;
 static struct netif *http_netif;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static ulong network_polled;
+#endif
 static const char *phase = "idle";
 
 struct http_file {
@@ -162,6 +166,7 @@ static bool http_busy(void)
 }
 
 /* NAND operations yield between pages or eraseblocks to keep TCP alive. */
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static void service_network(void)
 {
 	if (!http_netif || get_timer(network_polled) < 5)
@@ -170,7 +175,6 @@ static void service_network(void)
 	net_lwip_rx(http_eth, http_netif);
 }
 
-static int parse_task(void);
 static int run_ubi_rebuild(void);
 static int run_nand_scrub(void);
 static int run_board_data_update(void);
@@ -184,7 +188,13 @@ static int board_data_config(unsigned int index,
 			     struct http_storage_request *request);
 static int board_data_find(const char *target,
 			   struct http_storage_request *request);
+#endif
+
+static int parse_task(void);
 static void build_storage_catalog(void);
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+static const char *ram_request_error = "Invalid request";
+#endif
 
 /* A dedicated sink keeps each task's output separate from the serial console. */
 static void webconsole_putc(struct stdio_dev *dev, const char c)
@@ -254,6 +264,10 @@ static void build_result(void)
 		    job_result, upload_id, backup_ready ? task_id : 0,
 		    backup_request.size);
 	json_string(&j, output_buf);
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	json_printf(&j, ",\"upload_size\":%zu,\"upload_ready\":%s",
+		    buffer_size, buffer_size && !http_busy() ? "true" : "false");
+#endif
 	json_printf(&j, "}");
 	if (j.overflow)
 		strlcpy(result_buf, "{\"code\":-75}", sizeof(result_buf));
@@ -261,6 +275,19 @@ static void build_result(void)
 
 static void build_info(void)
 {
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	struct http_json j = { info_buf, sizeof(info_buf), 0, false };
+	const char *board = ofnode_read_string(ofnode_root(), "model");
+
+	json_printf(&j, "{\"model\":");
+	json_string(&j, board ? board : "unknown");
+	json_printf(&j, ",\"ram_bytes\":%llu,\"ram_boot_only\":true,"
+		    "\"max_upload_size\":%llu,\"version\":",
+		    (unsigned long long)gd->ram_size,
+		    (unsigned long long)CONFIG_HTTPD_RAM_BOOT_MAX_SIZE);
+	json_string(&j, version_string);
+	json_printf(&j, "}");
+#else
 	struct http_storage_request board_data;
 	struct blk_desc *desc;
 	struct mtd_info *mtd;
@@ -307,7 +334,7 @@ static void build_info(void)
 		}
 		json_printf(&j, "]}");
 	}
-
+#endif
 }
 
 static int fs_json(struct fs_file *file, int code, const char *body, bool reply)
@@ -343,12 +370,15 @@ int fs_open_custom(struct fs_file *file, const char *name)
 	}
 	if (!strcmp(name, "/api/device"))
 		return fs_json(file, 200, info_buf, false);
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	if (!strcmp(name, "/api/storage"))
 		return fs_json(file, 200, catalog_buf, false);
+#endif
 	if (!strcmp(name, "/api/task")) {
 		build_result();
 		return fs_json(file, 200, result_buf, false);
 	}
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	if (!strcmp(name, "/api/env")) {
 		char text[4096];
 		struct http_json j = { text, sizeof(text), 0, false };
@@ -364,16 +394,31 @@ int fs_open_custom(struct fs_file *file, const char *name)
 		json_printf(&j, "}");
 		return fs_json(file, j.overflow ? 500 : 200, j.overflow ? "{}" : text, false);
 	}
+#endif
 	if (!strcmp(name, "/api/reply")) {
 		build_result();
 		return fs_json(file, 200, result_buf, true);
 	}
 	if (!strcmp(name, "/api/busy"))
 		return fs_json(file, 409, "{\"error\":\"busy\"}", false);
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	if (!strcmp(name, "/api/error")) {
+		char text[256];
+		struct http_json j = { text, sizeof(text), 0, false };
+
+		json_printf(&j, "{\"error\":");
+		json_string(&j, ram_request_error);
+		json_printf(&j, "}");
+		return fs_json(file, 400, text, false);
+	}
+#else
 	if (!strcmp(name, "/api/error"))
 		return fs_json(file, 400, "{\"error\":\"invalid request\"}", false);
+#endif
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	if (!strncmp(name, "/api/download/", 14))
 		return open_download(file, name + 14);
+#endif
 	if (!strncmp(name, "/api/", 5))
 		return fs_json(file, 404, "{\"error\":\"unknown API\"}", false);
 	return 0;
@@ -382,10 +427,13 @@ int fs_open_custom(struct fs_file *file, const char *name)
 void fs_close_custom(struct fs_file *file)
 {
 	struct http_file *owner = file->pextension;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	bool complete;
+#endif
 
 	if (!owner)
 		return;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	if (owner->download) {
 		complete = file->index >= file->len;
 		if (owner->mtd)
@@ -399,6 +447,7 @@ void fs_close_custom(struct fs_file *file)
 			backup_at = get_timer(0);
 		}
 	}
+#endif
 	if (owner->reply)
 		replies--;
 	free(owner->allocation);
@@ -408,6 +457,9 @@ void fs_close_custom(struct fs_file *file)
 
 int fs_read_custom(struct fs_file *file, char *buffer, int count)
 {
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	return FS_READ_EOF;
+#else
 	struct http_file *owner = file->pextension;
 	size_t len, read = 0, offset, source_offset;
 	int ret = 0;
@@ -466,8 +518,10 @@ int fs_read_custom(struct fs_file *file, char *buffer, int count)
 	}
 	file->index += len;
 	return len;
+#endif
 }
 
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static int open_download(struct fs_file *file, const char *name)
 {
 	struct http_file *owner;
@@ -539,6 +593,7 @@ static void release_flash_all_upload(void)
 	flash_all_alloc_size = 0;
 	flash_all_upload_ready = false;
 }
+#endif
 
 static bool upload_region_valid(ulong addr, size_t len)
 {
@@ -550,19 +605,86 @@ static bool upload_region_valid(ulong addr, size_t len)
 	return len && end >= addr && addr >= gd->ram_base && end <= safe_end;
 }
 
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+static size_t ram_upload_reserved;
+
+/* Retain ownership on failure so cleanup can be retried without a stale claim. */
+static int release_ram_upload(void)
+{
+	int ret;
+
+	buffer_size = 0;
+	if (!ram_upload_reserved)
+		return 0;
+	ret = lmb_free(CONFIG_HTTPD_RAM_BOOT_ADDR, ram_upload_reserved,
+		       LMB_NOOVERWRITE);
+	if (!lmb_is_reserved_flags(CONFIG_HTTPD_RAM_BOOT_ADDR, LMB_NOOVERWRITE))
+		ram_upload_reserved = 0;
+	return ret;
+}
+
+int __weak board_httpd_boot_uploaded(ulong addr, size_t size)
+{
+	puts("Board-validated HTTP RAM boot is not implemented.\n");
+	return -ENOSYS;
+}
+#endif
+
 err_t httpd_post_begin(void *connection, const char *uri,
 		       const char *http_request, u16_t http_request_len,
 		       int content_len, char *response_uri,
 		       u16_t response_uri_len, u8_t *post_auto_wnd)
 {
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	ulong addr = CONFIG_HTTPD_RAM_BOOT_ADDR;
+	phys_addr_t allocated = addr;
+	int ret;
+#else
 	ulong addr = env_get_ulong("loadaddr", 16, CONFIG_SYS_LOAD_ADDR);
 	struct mtd_info *mtd;
 	phys_addr_t allocated, safe_end;
+#endif
 
 	if (http_busy()) {
 		strlcpy(response_uri, "/api/busy", response_uri_len);
 		return ERR_ARG;
 	}
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	ram_request_error = "Invalid request or unsupported endpoint";
+	if (!strcmp(uri, "/api/upload")) {
+		/* Any new upload attempt invalidates the previous complete image. */
+		ram_request_error = "Cannot release the previous upload reservation";
+		if (release_ram_upload())
+			goto reject;
+		ram_request_error = "Empty upload or image exceeds the configured size limit";
+		if (content_len <= 0 ||
+		    (u64)content_len > CONFIG_HTTPD_RAM_BOOT_MAX_SIZE)
+			goto reject;
+		ram_request_error = "Configured upload range is not free, usable RAM";
+		if (!upload_region_valid(addr, content_len) ||
+		    lmb_get_free_size(addr) < content_len)
+			goto reject;
+		ret = lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &allocated,
+				    content_len, LMB_NOOVERWRITE);
+		if (ret) {
+			/* LMB can reserve successfully but fail its EFI notification. */
+			if (lmb_is_reserved_flags(addr, LMB_NOOVERWRITE)) {
+				ram_upload_reserved = content_len;
+				release_ram_upload();
+			}
+			ram_request_error = "Cannot reserve the upload buffer";
+			goto reject;
+		}
+		ram_upload_reserved = content_len;
+		post_state.kind = HTTP_POST_UPLOAD;
+		phase = "upload";
+	} else if (!strcmp(uri, "/api/task") && content_len > 0 &&
+		   content_len < sizeof(storage_buf)) {
+		post_state.kind = HTTP_POST_TASK;
+	} else {
+		goto reject;
+	}
+#else
 	if (content_len <= 0)
 		goto reject;
 	if (!strcmp(uri, "/api/upload") ||
@@ -605,6 +727,7 @@ err_t httpd_post_begin(void *connection, const char *uri,
 	} else {
 		goto reject;
 	}
+#endif
 	post_state.connection = connection;
 	post_state.expected = content_len;
 	post_state.received = 0;
@@ -664,10 +787,12 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
 			flash_all_upload_ready =
 				post_state.kind == HTTP_POST_FLASH_ALL_UPLOAD;
 			upload_id++;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 			if (!flash_all_upload_ready) {
 				env_set_hex("fileaddr", buffer_addr);
 				env_set_hex("filesize", buffer_size);
 			}
+#endif
 			phase = "ready";
 			ret = 0;
 		} else {
@@ -683,12 +808,27 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
 			}
 		}
 	}
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	if (ret)
+		ram_request_error = "Invalid or unsupported task, or upload is no longer ready";
+	if (ret && post_state.kind == HTTP_POST_UPLOAD) {
+		ram_request_error = "Upload incomplete or rejected; upload again";
+		release_ram_upload();
+		job_result = ret;
+		phase = "error";
+		strlcpy(output_buf, "Upload incomplete or rejected; upload again.\n",
+			sizeof(output_buf));
+		output_len = strlen(output_buf);
+	}
+#else
 	if (ret && post_state.kind == HTTP_POST_FLASH_ALL_UPLOAD)
 		release_flash_all_upload();
+#endif
 	strlcpy(response_uri, ret ? "/api/error" : "/api/reply", response_uri_len);
 	memset(&post_state, 0, sizeof(post_state));
 }
 
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static bool storage_name_valid(const char *name)
 {
 	const char *p;
@@ -769,8 +909,13 @@ static int board_data_find(const char *target,
 	return -ENOENT;
 }
 
+#endif
+
 static void build_storage_catalog(void)
 {
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	strlcpy(catalog_buf, "{\"targets\":[]}", sizeof(catalog_buf));
+#else
 	struct http_json j = { catalog_buf, sizeof(catalog_buf), 0, false };
 	struct mtd_info *mtd;
 	struct ubi_device *ubi = CONFIG_IS_ENABLED(CMD_UBI) ? ubi_devices[0] : NULL;
@@ -801,11 +946,32 @@ static void build_storage_catalog(void)
 	json_printf(&j, "]}");
 	if (j.overflow)
 		strlcpy(catalog_buf, "{\"targets\":[],\"error\":\"catalog too large\"}", sizeof(catalog_buf));
+#endif
 }
 
 static int parse_task(void)
 {
 	struct http_json_request r;
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	char op[32];
+	u64 id;
+
+	if (json_request_init(&r, storage_buf) ||
+	    json_text(&r, "operation", op, sizeof(op)))
+		return -EINVAL;
+	if (!strcmp(op, "boot-upload")) {
+		if (!json_field(&r, "upload_id") ||
+		    json_uint(&r, "upload_id", &id) || id != upload_id ||
+		    !buffer_size || buffer_addr != CONFIG_HTTPD_RAM_BOOT_ADDR ||
+		    buffer_size != ram_upload_reserved)
+			return -EINVAL;
+	} else if (strcmp(op, "exit")) {
+		return -EPERM;
+	}
+	strlcpy(action_buf, op, sizeof(action_buf));
+	job_kind = HTTP_JOB_ACTION;
+	return 0;
+#else
 	char op[32], kind[12], target[HTTPD_STORAGE_NAME_LEN];
 	u64 id, size, offset;
 
@@ -887,8 +1053,10 @@ static int parse_task(void)
 		return -EINVAL;
 	}
 	return 0;
+#endif
 }
 
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 static bool mtd_uses_pages(const struct mtd_info *mtd)
 {
 	return mtd->type == MTD_NANDFLASH || mtd->type == MTD_MLCNANDFLASH;
@@ -1661,6 +1829,8 @@ static int run_board_data_update(void)
 	return run_storage_job();
 }
 
+#endif
+
 static int run_action(void);
 
 static int run_captured_job(void)
@@ -1679,6 +1849,7 @@ static int run_captured_job(void)
 	}
 
 	switch (job_kind) {
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	case HTTP_JOB_BL2:
 		ret = run_bootloader_update(true);
 		break;
@@ -1698,11 +1869,13 @@ static int run_captured_job(void)
 	case HTTP_JOB_COMMAND:
 		ret = run_command(command_buf, 0);
 		break;
+#endif
 	case HTTP_JOB_ACTION:
 		led_activity_on();
 		ret = run_action();
 		led_activity_blink();
 		break;
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	case HTTP_JOB_FIRMWARE:
 		ret = run_firmware_update();
 		break;
@@ -1715,6 +1888,7 @@ static int run_captured_job(void)
 	case HTTP_JOB_STORAGE:
 		ret = run_storage_job();
 		break;
+#endif
 	default:
 		ret = CMD_RET_FAILURE;
 		break;
@@ -1726,6 +1900,25 @@ static int run_captured_job(void)
 
 static int run_action(void)
 {
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	if (!strcmp(action_buf, "boot-upload")) {
+		ulong addr = buffer_addr;
+		size_t size = buffer_size;
+		int ret;
+
+		if (!size || addr != CONFIG_HTTPD_RAM_BOOT_ADDR ||
+		    size != ram_upload_reserved)
+			return -EINVAL;
+		/* No event polling between release and the hook's own reservation. */
+		ret = release_ram_upload();
+		if (ret)
+			return ret;
+		ret = board_httpd_boot_uploaded(addr, size);
+		puts("RAM boot returned; upload the image again before retrying.\n");
+		/* A boot hook returning success still did not transfer control. */
+		return ret ? ret : -EIO;
+	}
+#else
 	ulong load_addr;
 
 	if (!strcmp(action_buf, "boot-production"))
@@ -1738,6 +1931,7 @@ static int run_action(void)
 
 	if (!strcmp(action_buf, "reset"))
 		return run_command("reset", 0);
+#endif
 
 	if (!strcmp(action_buf, "exit")) {
 		stop_requested = true;
@@ -1756,8 +1950,10 @@ static void process_job(void)
 	job_state = HTTP_JOB_RUNNING;
 	phase = "working";
 	job_result = run_captured_job();
+#if !CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
 	if (job_kind == HTTP_JOB_FLASH_ALL)
 		release_flash_all_upload();
+#endif
 
 	if (job_kind == HTTP_JOB_ACTION && job_result && !output_len) {
 		snprintf(output_buf, sizeof(output_buf),
@@ -1828,7 +2024,11 @@ int uboot_httpd_start(bool with_dhcp)
 	output_buf[0] = '\0';
 	output_len = 0;
 	job_result = 0;
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	buffer_addr = CONFIG_HTTPD_RAM_BOOT_ADDR;
+#else
 	buffer_addr = env_get_ulong("loadaddr", 16, CONFIG_SYS_LOAD_ADDR);
+#endif
 	buffer_size = 0;
 	backup_ready = false;
 	upload_id = task_id = get_timer(0);
@@ -1867,6 +2067,10 @@ int uboot_httpd_start(bool with_dhcp)
 	http_netif = NULL;
 	uboot_httpd_dhcp_stop();
 	httpd_stop();
+#if CONFIG_IS_ENABLED(HTTPD_RAM_BOOT_ONLY)
+	if (release_ram_upload())
+		puts("HTTP RAM upload reservation cleanup failed.\n");
+#endif
 	net_lwip_remove_netif(netif);
 	net_lwip_eth_stop();
 	httpd_running = false;

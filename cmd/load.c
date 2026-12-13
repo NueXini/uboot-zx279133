@@ -26,11 +26,14 @@
 #include <asm/cache.h>
 #include <asm/global_data.h>
 #include <linux/delay.h>
+#include <linux/errno.h>
+#include <linux/kernel.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
 #if defined(CONFIG_CMD_LOADB)
-static ulong load_serial_ymodem(ulong offset, int mode);
+static ulong load_serial_ymodem(ulong offset, int mode, ulong maxsize,
+				ulong *received);
 #endif
 
 #if defined(CONFIG_CMD_LOADS)
@@ -495,7 +498,8 @@ static int do_load_serial_bin(struct cmd_tbl *cmdtp, int flag, int argc,
 			offset,
 			load_baudrate);
 
-		addr = load_serial_ymodem(offset, xyzModem_ymodem);
+		addr = load_serial_ymodem(offset, xyzModem_ymodem,
+					  ULONG_MAX - offset, NULL);
 
 		if (addr == ~0) {
 			image_load_addr = 0;
@@ -511,7 +515,8 @@ static int do_load_serial_bin(struct cmd_tbl *cmdtp, int flag, int argc,
 			offset,
 			load_baudrate);
 
-		addr = load_serial_ymodem(offset, xyzModem_xmodem);
+		addr = load_serial_ymodem(offset, xyzModem_xmodem,
+					  ULONG_MAX - offset, NULL);
 
 		if (addr == ~0) {
 			image_load_addr = 0;
@@ -1000,27 +1005,32 @@ static int getcxmodem(void) {
 		return (getchar());
 	return -1;
 }
-static ulong load_serial_ymodem(ulong offset, int mode)
+static ulong load_serial_ymodem(ulong offset, int mode, ulong maxsize,
+				ulong *received)
 {
-	int size;
 	int err;
 	int res;
-	connection_info_t info;
+	connection_info_t info = { .mode = mode };
 	char ymodemBuf[1024];
-	ulong store_addr = ~0;
-	ulong addr = 0;
+	ulong store_addr;
+	ulong size = 0;
+	void *buf;
 
-	size = 0;
-	info.mode = mode;
 	res = xyzModem_stream_open(&info, &err);
 	if (!res) {
 
 		err = 0;
 		while ((res =
 			xyzModem_stream_read(ymodemBuf, 1024, &err)) > 0) {
-			store_addr = addr + offset;
+			/* Check before copying, including address arithmetic overflow. */
+			if (res > maxsize - size) {
+				xyzModem_stream_terminate(true, &getcxmodem);
+				xyzModem_stream_close(&err);
+				puts("\nSerial download exceeds the receive buffer\n");
+				return ~0UL;
+			}
+			store_addr = offset + size;
 			size += res;
-			addr += res;
 #ifdef CONFIG_MTD_NOR_FLASH
 			if (addr2info(store_addr)) {
 				int rc;
@@ -1037,8 +1047,9 @@ static ulong load_serial_ymodem(ulong offset, int mode)
 			} else
 #endif
 			{
-				memcpy((char *)(store_addr), ymodemBuf,
-					res);
+				buf = map_sysmem(store_addr, res);
+				memcpy(buf, ymodemBuf, res);
+				unmap_sysmem(buf);
 			}
 
 		}
@@ -1049,10 +1060,6 @@ static ulong load_serial_ymodem(ulong offset, int mode)
 			return (~0); /* Download aborted */
 		}
 
-		if (IS_ENABLED(CONFIG_CMD_BOOTEFI))
-			efi_set_bootdev("Uart", "", "",
-					map_sysmem(offset, 0), size);
-
 	} else {
 		printf("\n%s\n", xyzModem_error(err));
 		return (~0); /* Download aborted */
@@ -1061,12 +1068,59 @@ static ulong load_serial_ymodem(ulong offset, int mode)
 	xyzModem_stream_terminate(false, &getcxmodem);
 	xyzModem_stream_close(&err);
 
+	if (!size) {
+		puts("## Empty serial download\n");
+		return ~0UL;
+	}
+
 	flush_cache(offset, ALIGN(size, ARCH_DMA_MINALIGN));
 
-	printf("## Total Size      = 0x%08x = %d Bytes\n", size, size);
-	env_set_hex("filesize", size);
+	printf("## Total Size      = 0x%08lx = %lu Bytes\n", size, size);
+	res = env_set_hex("filesize", size);
+	if (res && received)
+		return ~0UL;
+	if (IS_ENABLED(CONFIG_CMD_BOOTEFI))
+		efi_set_bootdev("Uart", "", "", map_sysmem(offset, 0), size);
+	if (received)
+		*received = size;
 
 	return offset;
+}
+
+int ymodem_receive(ulong addr, ulong maxsize, ulong *size)
+{
+	phys_addr_t base = addr;
+	ulong loaded;
+	int ret;
+
+	*size = 0;
+	image_load_addr = 0;
+	ret = env_set_hex("filesize", 0);
+	if (ret)
+		return ret;
+
+	if (!CONFIG_IS_ENABLED(LMB))
+		return -EOPNOTSUPP;
+	if (!maxsize || maxsize > ULONG_MAX - addr ||
+	    !IS_ALIGNED(addr, ARCH_DMA_MINALIGN) ||
+	    !IS_ALIGNED(maxsize, ARCH_DMA_MINALIGN))
+		return -EINVAL;
+
+	/* Accept only free DRAM; never route recovery downloads to NOR flash. */
+	ret = lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &base, maxsize,
+			    LMB_NOOVERWRITE);
+	if (ret)
+		return ret;
+
+	printf("## Send one file using YMODEM to 0x%08lx (max 0x%lx bytes) at %u bps\n",
+	       addr, maxsize, gd->baudrate);
+	loaded = load_serial_ymodem(addr, xyzModem_ymodem, maxsize, size);
+	lmb_free(base, maxsize, LMB_NOOVERWRITE);
+	if (loaded == ~0UL)
+		return -EIO;
+
+	image_load_addr = addr;
+	return 0;
 }
 
 #endif

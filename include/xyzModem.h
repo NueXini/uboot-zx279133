@@ -26,6 +26,7 @@
 #define _XYZMODEM_H_
 
 #include <linux/delay.h>
+#include <linux/types.h>
 
 #define xyzModem_xmodem 1
 #define xyzModem_ymodem 2
@@ -64,5 +65,21 @@ void  xyzModem_stream_close(int *err);
 void  xyzModem_stream_terminate(bool method, int (*getc)(void));
 int   xyzModem_stream_read(char *buf, int size, int *err);
 char *xyzModem_error(int err);
+
+/**
+ * ymodem_receive() - Receive one file into a bounded, free DRAM region
+ * @addr: Cache-aligned destination address
+ * @maxsize: Cache-aligned receive buffer size in bytes
+ * @size: Returns the received file size, or zero on failure
+ *
+ * The buffer is reserved through LMB during reception and released on return.
+ * No bytes beyond @maxsize are copied. Empty or failed transfers are rejected.
+ * Clears image_load_addr and filesize on entry; publishes both on success.
+ * Also updates EFI boot-device state on success when CONFIG_CMD_BOOTEFI is set.
+ * Available with CONFIG_CMD_LOADB; requires CONFIG_LMB.
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+int ymodem_receive(ulong addr, ulong maxsize, ulong *size);
 
 #endif /* _XYZMODEM_H_ */
