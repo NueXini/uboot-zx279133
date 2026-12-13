@@ -307,6 +307,15 @@ SPI-NAND 型号、page/OOB 和 ECC 交给 NAND core 识别，不把某批次 geo
 遇到 SFC 超时仍应记录串口输出并重新启动后排查，不要靠重复执行 `zxboot`
 判断 NAND 坏块情况。
 
+### 在原厂 U-Boot 下刷入 ZWRT
+
+原厂 `zxboot` 里刷 ZWRT 的完整流程见
+[`doc/sk-d840n-zwrt-flash.md`](doc/sk-d840n-zwrt-flash.md)：`tftpboot` 把
+`initramfs.itb` 引到 `0x88000000`，再在内存版里 `sysupgrade -n` 写 `kernel1` +
+196 MiB 拼接 UBI。该流程不改原厂 env、不写 `boot` 分区；原厂 U-Boot 在
+`kernel0` 区间变成 UBI（`UBI#`）后自动跳过并启动 `kernel1`。本树自研 U-Boot
+不参与此流程。
+
 ## 依据与验证边界
 
 寄存器和板级布局来自相邻 `ZWRT/`：
@@ -320,3 +329,5 @@ SPI-NAND 型号、page/OOB 和 ECC 交给 NAND core 识别，不把某批次 geo
 
 静态检查不能证明编译成功、厂商交接 ABI、原厂地址空闲、SFC FIFO 时序或网络恢复。
 应先验证 RAM 入口与现有 ZWRT 的只读启动，再开展网口和持久启动布局移植。
+
+刷写侧的落地记录见 [`doc/sk-d840n-zwrt-flash.md`](doc/sk-d840n-zwrt-flash.md)。
