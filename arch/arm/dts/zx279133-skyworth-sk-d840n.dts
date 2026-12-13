@@ -11,6 +11,7 @@
 	aliases {
 		serial0 = &uart0;
 		spi0 = &spifc;
+		ethernet0 = &lan2;
 	};
 
 	chosen {
@@ -127,6 +128,31 @@
 			zte,reset-controller = <&topcrm_wdt>;
 			zte,reset-offset = <0>;
 			zte,reset-mask = <0x10>;
+		};
+
+		lan2: ethernet@19000000 {
+			compatible = "zte,zx279133-uboot-lan2";
+			reg = <0 0x19000000 0 0x1000000>,
+			      <0 0x18000000 0 0x1000000>,
+			      <0 0x10e10000 0 0x200>;
+			reg-names = "nppt", "pps", "topcrm";
+			phy-handle = <&lan2_phy>;
+			phy-mode = "gmii";
+			/* Inherited NPPT only; enumeration performs no network start. */
+		};
+
+		mdio0: mdio@14f01000 {
+			compatible = "zte,zx279133-uboot-mdio";
+			reg = <0 0x14f01000 0 0x1000>,
+			      <0 0x14f00004 0 0x4>;
+			reg-names = "mdio", "clock";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			lan2_phy: ethernet-phy@b {
+				compatible = "ethernet-phy-ieee802.3-c22";
+				reg = <0xb>;
+			};
 		};
 
 		gpio0: gpio@10d10000 {

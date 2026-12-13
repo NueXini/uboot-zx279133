@@ -103,6 +103,23 @@ config NETDEVICES
 
 if NETDEVICES
 
+config ZX279133_ETH
+	bool "ZTE ZX279133 inherited NPPT LAN2"
+	depends on ARCH_ZX279133
+	select PHYLIB
+	select PHY_GIGE
+	select DM_MDIO
+	select LMB
+	select CRC32
+	help
+	  Polling DM_ETH support for SK-D840N LAN2 (SMAC1, hardware port 2,
+	  MDIO0 PHY 0xb). Requires firmware-initialized direct-port PPU,
+	  SE, BMU and TM state and an unused IDM on first start. Unsupported
+	  handoffs are rejected; this does not initialize PON or load PPU
+	  microcode. DMA is allocated at start from the U-Boot malloc heap,
+	  outside the kernel preparation and HTTP upload windows. Published
+	  DMA storage is retained across stop for reuse until reset.
+
 config PHY_GIGE
 	bool "Enable GbE PHY status parsing and configuration"
 	help
