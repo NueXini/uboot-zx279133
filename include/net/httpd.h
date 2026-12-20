@@ -11,6 +11,15 @@ struct netif;
 int uboot_httpd_start(bool with_dhcp);
 bool uboot_httpd_is_running(void);
 
+#if CONFIG_IS_ENABLED(CMD_HTTPD)
+struct netif *uboot_httpd_netif(void);
+#else
+static inline struct netif *uboot_httpd_netif(void)
+{
+	return NULL;
+}
+#endif
+
 /*
  * Validate the complete uploaded image and board compatibility, then RAM boot.
  * HTTP releases its LMB reservation immediately before this synchronous call.
