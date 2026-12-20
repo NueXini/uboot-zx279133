@@ -13,13 +13,16 @@
  *
  * This is an INHERITED-NPPT driver, not a cold NPPT initializer. There is
  * no evidenced SMAC-local DMA bypass. Firmware must leave clocks, NP global
- * init, PPU/SE/TM routing and microcode initialized for direct Ethernet, but
- * IDM must be unused on first start. The two pieces vendor U-Boot leaves to
- * Linux are initialized here on first start: the BMU backing tables and the
- * SE hash table, in two LMB-reserved 16 MiB windows of vendor RAM.
- * Reject incompatible handoffs rather than inventing a PPU program or
- * borrowing unknown firmware RX buffers. Structural checks below cannot
- * authenticate the inherited microcode or prove its entire table image.
+ * init, PPU/SE/TM routing and microcode initialized for direct Ethernet.
+ * Vendor np_init 1 also leaves all four SMACs enabled and IDM active with
+ * pending RX credits; takeover stops SMAC/XMAC, drains those credits through
+ * IDM_RX_RELEASE, then reprograms the LAN2..4 routes and IDM itself. The two
+ * pieces vendor U-Boot leaves to Linux are initialized here on first start:
+ * the BMU backing tables and the SE hash table, in two LMB-reserved 16 MiB
+ * windows of vendor RAM. Reject incompatible handoffs rather than inventing
+ * a PPU program or borrowing unknown firmware RX buffers. Structural checks
+ * below cannot authenticate the inherited microcode or prove its entire
+ * table image.
  *
  * DMA is allocated at start from the U-Boot malloc heap, inside the
  * U-Boot LMB reservation and outside kernel preparation/HTTP upload RAM.
@@ -93,6 +96,17 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_RX_RELEASE		0x0088
 #define ZX_BP_REFILL		0x0100
 #define ZX_BP_DEPTH		4096
+#define ZX_IDM_DIRECT_RX_MASK	0xf00f
+#define ZX_IDM_LOCAL_MASK	0x0ff0
+#define ZX_XMAC0_BASE		0x140000
+#define ZX_XMAC1_BASE		0x180000
+#define ZX_XMAC_CTRL		0x0000
+#define ZX_XMAC_RX_CTRL		0x0010
+#define ZX_SIPC_CFG		0x4000
+#define ZX_SIPC_RX_SPA_MASK	GENMASK(2, 0)
+#define ZX_SIPC_RX_SPA_VALUE	3
+#define ZX_SIPC_RX_GAP		0x4010
+#define ZX_SIPC_RX_GAP_VALUE	0x1042
 #define ZX_FREE_SIZE		0xc8000
 #define ZX_POOL_COUNT		64
 #define ZX_PAGE_SIZE		4096
@@ -553,11 +567,70 @@ static int zx_init_backing(struct zx_eth_priv *priv)
 	return 0;
 }
 
+static int zx_idm_drain_rx(struct zx_eth_priv *priv)
+{
+	void __iomem *idm = priv->base + ZX_IDM;
+	ulong start = get_timer(0);
+
+	for (;;) {
+		unsigned int queue;
+		bool pending = false;
+
+		if (readl(idm + ZX_RX_RELEASE) & BIT(31)) {
+			pending = true;
+		} else {
+			for (queue = 0; queue < ZX_CPU_RX_QUEUES; queue++) {
+				u16 count = zx_rx_count(priv, queue);
+				u32 chunk;
+
+				if (!count)
+					continue;
+				pending = true;
+				chunk = count > 0x800 ? 0x800 : count;
+				writel((queue << 12) | chunk,
+				       idm + ZX_RX_RELEASE);
+				break;
+			}
+		}
+		if (!pending)
+			return 0;
+		if (get_timer(start) > 100)
+			return -ETIMEDOUT;
+		mdelay(1);
+	}
+}
+
+static int zx_takeover_shared(struct zx_eth_priv *priv)
+{
+	unsigned int i;
+
+	/* Vendor np_init leaves all four SMACs enabled and IDM active. */
+	for (i = 0; i < 4; i++)
+		zx_smac_down_idx(priv, i);
+	zx_update(priv->base + ZX_XMAC0_BASE + ZX_XMAC_CTRL, BIT(0), 0);
+	zx_update(priv->base + ZX_XMAC0_BASE + ZX_XMAC_RX_CTRL, BIT(0), 0);
+	zx_update(priv->base + ZX_XMAC1_BASE + ZX_XMAC_CTRL, BIT(0), 0);
+	zx_update(priv->base + ZX_XMAC1_BASE + ZX_XMAC_RX_CTRL, BIT(0), 0);
+	readl(priv->base + ZX_XMAC0_BASE + ZX_XMAC_RX_CTRL);
+	readl(priv->base + ZX_XMAC1_BASE + ZX_XMAC_RX_CTRL);
+	/* Match Linux np_prepare()/np_reset_prepare() runtime SIPC state. */
+	zx_update(priv->base + ZX_SIPC_CFG, ZX_SIPC_RX_SPA_MASK,
+		  ZX_SIPC_RX_SPA_VALUE);
+	writel(ZX_SIPC_RX_GAP_VALUE, priv->base + ZX_SIPC_RX_GAP);
+	/* Let in-flight RX DMA settle, then return vendor-completed credits. */
+	mb();
+	mdelay(1);
+	if (zx_idm_drain_rx(priv)) {
+		dev_err(priv->dev, "failed to drain vendor IDM RX rings\n");
+		return -EBUSY;
+	}
+	return 0;
+}
+
 static int zx_check_handoff(struct zx_eth_priv *priv)
 {
-	static const unsigned int pkt_type[] = { 0, 1, 128, 129 };
 	u32 value, data[4];
-	int i, ret;
+	int ret;
 
 	if ((readl(priv->top + ZX_PON_GATE) & ZX_REQUIRED_CLOCKS) !=
 	    ZX_REQUIRED_CLOCKS ||
@@ -566,38 +639,15 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 		dev_err(priv->dev, "NPPT/clocks not initialized by firmware\n");
 		return -EOPNOTSUPP;
 	}
-	/* Reset bit 31 is shared NPPT bring-up state, not a PON-idle proof. */
-	for (i = 0; i < 4; i++) {
-		if (i != ZX_LAN2_SMAC && i != 2 && i != 3 &&
-		    (readl(priv->base + ZX_SMAC(i)) & 3))
-			goto busy;
-	}
-	if ((readl(priv->base + 0x140010) & BIT(0)) ||
-	    (readl(priv->base + 0x180010) & BIT(0)))
-		goto busy;
-	/* Unused IDM only: there is no evidenced firmware RX-pool drain ABI. */
-	if (readl(priv->base + ZX_IDM + 4) ||
-	    readl(priv->base + ZX_IDM + 8) ||
-	    readl(priv->base + ZX_IDM + 0x104))
-		goto busy;
-	for (i = 0; i < ZX_CPU_RX_QUEUES; i++)
-		if (zx_rx_count(priv, i))
-			goto busy;
-
+	/*
+	 * Vendor np_init 1 initializes all SMACs and IDM itself. We quiesce that
+	 * state in zx_takeover_shared() and reprogram LAN2..4 routes and IDM
+	 * below; only inherited tables we do not rewrite are checked here.
+	 */
 	ret = zx_spa_read(priv, 0, 0, &value);
 	if (ret)
 		return ret;
 	if ((value & GENMASK(23, 0)) != 0x463)
-		goto route;
-	ret = zx_spa_read(priv, ZX_LAN2_PORT, 0, &value);
-	if (ret)
-		return ret;
-	if ((value & GENMASK(23, 0)) != 0x463)
-		goto route;
-	ret = zx_spa_read(priv, ZX_LAN2_PORT, 19, &value);
-	if (ret)
-		return ret;
-	if (value != 0x148c0000)
 		goto route;
 	ret = zx_spa_read(priv, 15, 19, &value);
 	if (ret)
@@ -609,42 +659,13 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 		return ret;
 	if (!(data[3] & BIT(18)))
 		goto route;
-	ret = zx_smmu_read(priv, ZX_MF_BLOCK + ZX_LAN2_PORT, data);
-	if (ret)
-		return ret;
-	if (data[1] != 0x0e014400 || data[2] != 0x1f1 ||
-	    data[3] != 0x148c0000)
-		goto route;
-	ret = zx_smmu_read(priv, ZX_PORT_TYPE_BLOCK + ZX_LAN2_PORT, data);
-	if (ret)
-		return ret;
-	if (data[0] != 0x40 || !(data[3] & BIT(31)))
-		goto route;
 	ret = zx_smmu_read(priv, 12288, data); /* VID 0 */
 	if (ret)
 		return ret;
 	if (data[0] != 0xffc00000 || data[1] != 0xffff ||
 	    data[2] != 0xffffffff || data[3] != 0x3fff)
 		goto route;
-	for (i = 0; i < ARRAY_SIZE(zx_lan_pro); i++) {
-		ret = zx_smmu_read(priv, ZX_PRO_BLOCK + ZX_LAN2_PORT * 16 + i,
-				   data);
-		if (ret)
-			return ret;
-		if (memcmp(data, zx_lan_pro[i], sizeof(data)))
-			goto route;
-	}
-	for (i = 0; i < ARRAY_SIZE(pkt_type); i++) {
-		ret = zx_spa_read(priv, 0x40, pkt_type[i], &value);
-		if (ret)
-			return ret;
-		if (value != 0x00f7c000)
-			goto route;
-	}
 	return 0;
-busy:
-	dev_err(priv->dev, "shared NPPT ingress/IDM already owned; takeover refused\n");
-	return -EBUSY;
 route:
 	dev_err(priv->dev, "inherited PPU direct-LAN route is incompatible\n");
 	return -EOPNOTSUPP;
@@ -882,45 +903,54 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	memset_io(zx_shared.rx, 0, ZX_RX_NC_SIZE);
 	memset(zx_shared.dma + ZX_RX_NC_SIZE, 0, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
 	zx_flush(zx_shared.dma + ZX_RX_NC_SIZE, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
-	/* Geometry/configuration exactly follows patch 330 idm_tx_configure(). */
+	/*
+	 * Geometry/configuration and ordering follow patch 406
+	 * idm_tx_configure(): pool depths (0x10c/0x110/0x40c) must be programmed
+	 * before the free-ring bases, then final control/ring depth/RX base,
+	 * then interrupt routing/length words.
+	 */
 	value = readl(idm);
 	value |= 0x000f0000;
 	value = (value & 0xf00fffff) | 0x00f00000;
 	value |= 0x00003000;
-	value = (value & 0x8fffffff) | BIT(28);
 	writel(value, idm);
-	writel(zx_shared.dma_phys, idm + 8);
-	writel(0, idm + 0xc);
-	writel(128, idm + 0x10);
-	for (i = 0x14; i <= 0x34; i += 4)
-		writel(0x00800080, idm + i);
-	writel(50000, idm + 0x38);
-	writel(0x07ffffff, idm + 0x40); /* polling: all interrupts masked */
-	writel(0, idm + 0x44);
-	writel(0x00ff0000, idm + 0x48);
-	writel(0, idm + 0x4c);
-	writel(0, idm + 0x50);
 	writel(0x06060606, idm + 0x54);
 	writel(0x00060606, idm + 0x58);
 	writel(0x07070707, idm + 0x5c);
 	writel(0x07070707, idm + 0x60);
-	writel(0x7c1, idm + 0x6c);
-	writel(ZX_RX_DEPTH - 1, idm + 0x70);
-	writel(0x210, idm + 0x74);
+	writel(7, idm + 0x5c0);
 	writel(20, idm + 0x90);
 	writel(1, idm + 0x94);
-	writel(0, idm + 0xc0);
-	writel(0, idm + 0x124);
 	writel(0xf49, idm + 0x3fc);
-	writel(7, idm + 0x5c0);
+	writel(0x210, idm + 0x74);
+	for (i = 0x14; i <= 0x34; i += 4)
+		writel(0x00800080, idm + i);
+	writel(50000, idm + 0x38);
+	writel(128, idm + 0x10);
+	writel(0, idm + 0x124);
+	/* Undo vendor np_init IDM bits not part of Linux idm_tx_configure(). */
+	zx_update(idm + 0x2c8, GENMASK(29, 25), 0);
+	writel(0, idm + 0xbc);
+	writel(0x3d00, idm + 0x10c);
+	writel(0x3d00, idm + 0x110);
+	writel(0x3d00, idm + 0x40c);
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET, idm + 0x104);
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x4000, idm + 0x108);
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x8000, idm + 0x118);
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x48000, idm + 0x11c);
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x88000, idm + 0x408);
-	writel(0x3d00, idm + 0x10c);
-	writel(0x3d00, idm + 0x110);
-	writel(0x3d00, idm + 0x40c);
+	writel(0, idm + 0xc0);
+	value = (value & 0x8fffffff) | BIT(28);
+	writel(value, idm);
+	writel(ZX_RX_DEPTH - 1, idm + 0x70);
+	writel(zx_shared.dma_phys, idm + 8);
+	writel(0, idm + 0xc);
+	writel(0x07ffffff, idm + 0x40); /* polling: all interrupts masked */
+	writel(ZX_IDM_DIRECT_RX_MASK, idm + 0x44);
+	writel(0x00ff0000, idm + 0x48);
+	writel(0, idm + 0x4c);
+	writel(ZX_IDM_LOCAL_MASK, idm + 0x50);
+	writel(0x7c1, idm + 0x6c);
 	zx_shared.tx_done = readl(idm + ZX_TX_DONE) & 0xffff;
 	zx_shared.tx_prod = zx_shared.tx_done & (ZX_TX_DEPTH - 1);
 	writel(zx_shared.dma_phys + ZX_TX_OFFSET, idm + 4);
@@ -1063,6 +1093,9 @@ static int zx_start(struct udevice *dev)
 		return 0;
 	if (!zx_shared.owned) {
 		ret = zx_check_handoff(priv);
+		if (ret)
+			return ret;
+		ret = zx_takeover_shared(priv);
 		if (ret)
 			return ret;
 		ret = zx_init_backing(priv);
