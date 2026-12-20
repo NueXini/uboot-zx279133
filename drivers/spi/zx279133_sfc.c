@@ -8,7 +8,6 @@
 #include <dm.h>
 #include <dm/device_compat.h>
 #include <dm/read.h>
-#include <env.h>
 #include <regmap.h>
 #include <spi.h>
 #include <spi-mem.h>
@@ -110,25 +109,6 @@ static int zx_sfc_stop(struct zx_sfc *sfc)
 	}
 
 	return status & ZX_SFC_STATUS_ERROR ? -EIO : 0;
-}
-
-/*
- * Experiment only, defaults to zero: the manual register rungs are hundreds of
- * milliseconds apart because a human types them, while exec_op polls the FIFO
- * and releases the chip select within microseconds of the last clock.  These
- * knobs reproduce that pacing without a rebuild per rung.
- *
- * H5 rungs 1 and 2 showed that delaying either side alone does not help. The
- * route knobs skip CS selection or delay descriptor programming, respectively.
- * The CS route shares lsp0+0x2c with the SFC clocks and reset; only a route
- * change now writes that register. Keep these knobs until target validation.
- */
-static void zx_sfc_exp_delay(const char *name)
-{
-	ulong ms = env_get_ulong(name, 10, 0);
-
-	if (ms)
-		mdelay(ms);
 }
 
 static int zx_sfc_pio(struct zx_sfc *sfc, const struct spi_mem_op *op)
@@ -251,7 +231,7 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 		zx_sfc_stop(sfc);
 		goto out;
 	}
-	if (sfc->chipselect_map && !env_get_ulong("zx_skip_cs_map", 10, 0)) {
+	if (sfc->chipselect_map) {
 		u32 value;
 
 		/*
@@ -271,7 +251,6 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 				goto out;
 		}
 	}
-	zx_sfc_exp_delay("zx_pre_desc_ms");
 
 	/* One command byte on one lane is encoded by zero, as in Linux. */
 	if (op->addr.nbytes) {
@@ -312,7 +291,6 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 	zx_sfc_write(sfc, ZX_SFC_IRQ_STATUS, 0xff);
 	zx_sfc_write(sfc, ZX_SFC_IRQ_ENABLE, ZX_SFC_IRQ_ALL);
 	zx_sfc_write(sfc, ZX_SFC_CTRL, ZX_SFC_CTRL_START);
-	zx_sfc_exp_delay("zx_pre_pio_ms");
 
 	ret = zx_sfc_pio(sfc, op);
 	if (!ret)
@@ -321,7 +299,6 @@ static int zx_sfc_exec_op(struct spi_slave *slave, const struct spi_mem_op *op)
 					       zx_sfc_errors(sfc), 1,
 					       ZX_SFC_DONE_TIMEOUT_US);
 
-	zx_sfc_exp_delay("zx_pre_stop_ms");
 	stop_ret = zx_sfc_stop(sfc);
 	if (stop_ret)
 		ret = stop_ret;
