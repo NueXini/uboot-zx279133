@@ -31,9 +31,10 @@
 		ranges;
 		/*
 		 * NPPT BMU (0xECC000 used) and SE hash (16 MiB) backing that
-		 * this U-Boot initializes for the LAN driver. No no-map, so
-		 * boot_fdt_add_mem_rsv_regions() reserves both with
-		 * LMB_NOOVERWRITE, matching the driver's LMB check.
+		 * this U-Boot initializes for the LAN driver. Both are above
+		 * ram_top, so CONFIG_LMB_LIMIT_DMA_BELOW_RAM_TOP already
+		 * reserves them LMB_NOOVERWRITE; these nodes document the
+		 * carveout and reserve it explicitly if that limit is disabled.
 		 */
 		nppt-bmu@88000000 {
 			reg = <0 0x88000000 0 0x1000000>;
