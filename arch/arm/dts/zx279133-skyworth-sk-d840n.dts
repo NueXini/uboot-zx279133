@@ -30,6 +30,18 @@
 		#size-cells = <2>;
 		ranges;
 		/*
+		 * NPPT BMU (0xECC000 used) and SE hash (16 MiB) backing that
+		 * this U-Boot initializes for the LAN driver. No no-map, so
+		 * boot_fdt_add_mem_rsv_regions() reserves both with
+		 * LMB_NOOVERWRITE, matching the driver's LMB check.
+		 */
+		nppt-bmu@88000000 {
+			reg = <0 0x88000000 0 0x1000000>;
+		};
+		nppt-se-hash@89000000 {
+			reg = <0 0x89000000 0 0x1000000>;
+		};
+		/*
 		 * Vendor U-Boot reserves this 32 MiB (bdinfo lmb reserved.reg[0]).
 		 * Its purpose is not known yet; keep it out of Linux rather than
 		 * hand memory that some other agent may still use.

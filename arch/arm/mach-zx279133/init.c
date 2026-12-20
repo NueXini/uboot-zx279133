@@ -25,6 +25,17 @@ static struct mm_region zx279133_mem_map[] = {
 		.phys = 0x80000000UL,
 		.size = ZX279133_UBOOT_RAM_SIZE,
 		.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) | PTE_BLOCK_INNER_SHARE,
+	}, {
+		/*
+		 * NPPT BMU (0x88000000) and SE hash (0x89000000) backing
+		 * windows, reserved in the DTS and driven as non-cacheable
+		 * device memory by drivers/net/zx279133_eth.c.
+		 */
+		.virt = 0x88000000UL,
+		.phys = 0x88000000UL,
+		.size = SZ_32M,
+		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+			 PTE_BLOCK_NON_SHARE | PTE_BLOCK_PXN | PTE_BLOCK_UXN,
 	}, { }
 };
 

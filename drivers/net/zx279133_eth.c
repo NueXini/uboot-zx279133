@@ -12,8 +12,11 @@
  * direct-ge driver's default lan1..lan4 names.
  *
  * This is an INHERITED-NPPT driver, not a cold NPPT initializer. There is
- * no evidenced SMAC-local DMA bypass. Firmware must leave BMU/PPU/SE/TM
- * initialized for direct Ethernet, but IDM must be unused on first start.
+ * no evidenced SMAC-local DMA bypass. Firmware must leave clocks, NP global
+ * init, PPU/SE/TM routing and microcode initialized for direct Ethernet, but
+ * IDM must be unused on first start. The two pieces vendor U-Boot leaves to
+ * Linux are initialized here on first start: the BMU backing tables and the
+ * SE hash table, in two LMB-reserved 16 MiB windows of vendor RAM.
  * Reject incompatible handoffs rather than inventing a PPU program or
  * borrowing unknown firmware RX buffers. Structural checks below cannot
  * authenticate the inherited microcode or prove its entire table image.
@@ -105,6 +108,51 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_BOUNCE_OFFSET	(ZX_POOL_OFFSET + ZX_POOL_COUNT * ZX_PAGE_SIZE)
 #define ZX_TX_TIMEOUT_US		100000
 
+/* NPPT BMU and SE hash backing: fixed LMB-reserved windows of vendor RAM. */
+#define ZX_BMU_BASE		0x88000000UL
+#define ZX_SE_HASH_BASE		0x89000000UL
+#define ZX_BACKING_WINDOW	SZ_16M
+#define ZX_BMU_REQUIRED_SIZE	0x00ecc000
+#define ZX_SE_HASH_REQUIRED_SIZE SZ_16M
+#define ZX_BMU_BPPE_SIZE	0x00020000
+#define ZX_BMU_NORMAL_COUNT	0x00001800
+#define ZX_BMU_NORMAL_SIZE	0x00000840
+#define ZX_BMU_JUMBO_COUNT	0x00000020
+#define ZX_BMU_JUMBO_SIZE	0x00002600
+#define ZX_BMU_DESC_SIZE	0x00200000
+#define ZX_BMU_JUMBO_BPPE_OFFSET 0x00010000
+#define ZX_GREG_BUFFER_USABLE_VALUE 0x00000781
+#define ZX_BMU_ENABLE		0x3c000
+#define ZX_BMU_BPPI_THRESH	0x3c004
+#define ZX_BMU_BPO_THRESH	0x3c008
+#define ZX_BMU_BPPE_BASE	0x54
+#define ZX_BMU_JUMBO_BPPE_BASE	0x58
+#define ZX_BMU_DESC_BASE	0x5c
+#define ZX_BMU_NORMAL_BASE	0x60
+#define ZX_BMU_JUMBO_BASE	0x64
+#define ZX_BMU_BUFFER_SIZE	0x68
+#define ZX_BMU_NORMAL_CFG	0x3c048
+#define ZX_BMU_JUMBO_CFG	0x3c04c
+#define ZX_BMU_NORMAL_INDEX_MAX	0x3c058
+#define ZX_BMU_JUMBO_INDEX_MAX	0x3c05c
+#define ZX_BMU_NORMAL_RLS_CFG	0x3c060
+#define ZX_BMU_JUMBO_RLS_CFG	0x3c064
+#define ZX_BMU_NORMAL_COUNT_REG	0x20030
+#define ZX_BMU_JUMBO_COUNT_REG	0x20034
+#define ZX_BMU_USABLE_SIZE	0x20078
+#define ZX_SE_PARSER_RAM_DONE	0x40008
+#define ZX_SE_PARSER_DEBUG_CFG	0x400c0
+#define ZX_SE_SMMU0_RAM_DONE	0x48084
+#define ZX_SE_SMMU1_HASH_BASE	0x44000
+#define ZX_SE_SMMU1_HASH_REGS	8
+#define ZX_SE_ALG_HASH_CRC	0x500c8
+#define ZX_SE_ALG_HASH_BULK	0x50208
+#define ZX_SE_ALG_HASH_DEPTH0	0x50280
+#define ZX_SE_ALG_HASH_DEPTH1	0x50284
+#define ZX_SE_PARSER_RAM_MASK	GENMASK(4, 0)
+#define ZX_SE_PARSER_DEBUG_MASK	GENMASK(1, 0)
+#define ZX_SE_SMMU0_RAM_MASK	BIT(0)
+
 struct zx_desc {
 	__le32 address;
 	__le32 length_flags;
@@ -115,6 +163,12 @@ static_assert(sizeof(struct zx_desc) == 32);
 static_assert(ZX_RX_DESC_SIZE <= ZX_RX_NC_SIZE);
 static_assert(ZX_RX_NC_SIZE == MMU_SECTION_SIZE);
 static_assert(ZX_BOUNCE_OFFSET + ZX_PAGE_SIZE <= ZX_DMA_SIZE);
+static_assert(ZX_BMU_REQUIRED_SIZE <= ZX_BACKING_WINDOW);
+static_assert(ZX_SE_HASH_REQUIRED_SIZE <= ZX_BACKING_WINDOW);
+static_assert(ZX_BMU_BPPE_SIZE +
+	      ZX_BMU_NORMAL_COUNT * ZX_BMU_NORMAL_SIZE +
+	      ZX_BMU_JUMBO_COUNT * ZX_BMU_JUMBO_SIZE +
+	      ZX_BMU_DESC_SIZE <= ZX_BMU_REQUIRED_SIZE);
 
 struct zx_eth_shared {
 	phys_addr_t dma_phys;
@@ -349,9 +403,9 @@ static bool zx_vendor_ram(u32 address, u64 size)
 
 static int zx_check_backing(struct zx_eth_priv *priv)
 {
-	u32 normal_groups = readl(priv->base + 0x3c058);
-	u32 jumbo_groups = readl(priv->base + 0x3c05c);
-	u32 lengths = readl(priv->base + 0x68);
+	u32 normal_groups = readl(priv->base + ZX_BMU_NORMAL_INDEX_MAX);
+	u32 jumbo_groups = readl(priv->base + ZX_BMU_JUMBO_INDEX_MAX);
+	u32 lengths = readl(priv->base + ZX_BMU_BUFFER_SIZE);
 	u64 normal_bytes, jumbo_bytes;
 
 	if (normal_groups > 255 || jumbo_groups > 255 ||
@@ -359,19 +413,143 @@ static int zx_check_backing(struct zx_eth_priv *priv)
 		return -EOPNOTSUPP;
 	normal_bytes = (u64)(normal_groups + 1) * 32 * (lengths & 0xffff);
 	jumbo_bytes = (u64)(jumbo_groups + 1) * 32 * (lengths >> 16);
-	if (!zx_vendor_ram(readl(priv->base + 0x54), 0x10000) ||
-	    !zx_vendor_ram(readl(priv->base + 0x58), 0x10000) ||
-	    !zx_vendor_ram(readl(priv->base + 0x5c), 0x200000) ||
-	    !zx_vendor_ram(readl(priv->base + 0x60), normal_bytes) ||
-	    !zx_vendor_ram(readl(priv->base + 0x64), jumbo_bytes))
+	if (!zx_vendor_ram(readl(priv->base + ZX_BMU_BPPE_BASE), 0x10000) ||
+	    !zx_vendor_ram(readl(priv->base + ZX_BMU_JUMBO_BPPE_BASE), 0x10000) ||
+	    !zx_vendor_ram(readl(priv->base + ZX_BMU_DESC_BASE),
+			   ZX_BMU_DESC_SIZE) ||
+	    !zx_vendor_ram(readl(priv->base + ZX_BMU_NORMAL_BASE), normal_bytes) ||
+	    !zx_vendor_ram(readl(priv->base + ZX_BMU_JUMBO_BASE), jumbo_bytes))
 		return -EOPNOTSUPP;
 	/* Single 16 MiB hash bulk, as in patch 330 se_hash_prepare(). */
-	if (readl(priv->pps + 0x44000) > 0xfffff ||
-	    !zx_vendor_ram(readl(priv->pps + 0x44000) << 12, 0x1000000) ||
-	    (readl(priv->pps + 0x50208) & GENMASK(8, 1)) != BIT(1) ||
-	    readl(priv->pps + 0x50280) != 18 ||
-	    readl(priv->pps + 0x50284))
+	if (readl(priv->pps + ZX_SE_SMMU1_HASH_BASE) > 0xfffff ||
+	    !zx_vendor_ram(readl(priv->pps + ZX_SE_SMMU1_HASH_BASE) << 12,
+			   ZX_SE_HASH_REQUIRED_SIZE) ||
+	    (readl(priv->pps + ZX_SE_ALG_HASH_BULK) & GENMASK(8, 1)) != BIT(1) ||
+	    readl(priv->pps + ZX_SE_ALG_HASH_DEPTH0) != 18 ||
+	    readl(priv->pps + ZX_SE_ALG_HASH_DEPTH1))
 		return -EOPNOTSUPP;
+	return 0;
+}
+
+static void zx_bmu_prepare(struct zx_eth_priv *priv)
+{
+	u32 normal_base = ZX_BMU_BASE + ZX_BMU_BPPE_SIZE;
+	u32 jumbo_base = normal_base +
+			 ZX_BMU_NORMAL_COUNT * ZX_BMU_NORMAL_SIZE;
+	u32 desc_base = jumbo_base +
+			ZX_BMU_JUMBO_COUNT * ZX_BMU_JUMBO_SIZE;
+	unsigned int i;
+
+	/* Linux zx279133_bmu_prepare(): fixed BPPE tables and ring geometry. */
+	writel(0, priv->base + ZX_BMU_ENABLE);
+	for (i = 0; i < ZX_BMU_NORMAL_COUNT; i++)
+		__raw_writew(cpu_to_be16(i),
+			     (void __iomem *)(ZX_BMU_BASE + 2 * i));
+	for (i = 0; i < ZX_BMU_JUMBO_COUNT; i++)
+		__raw_writew(cpu_to_be16(i),
+			     (void __iomem *)(ZX_BMU_BASE +
+					      ZX_BMU_JUMBO_BPPE_OFFSET + 2 * i));
+	/* Publish both BPPE tables before enabling the BMU. */
+	wmb();
+
+	writel(0x0104c040, priv->base + ZX_BMU_BPPI_THRESH);
+	writel(0x0104c040, priv->base + ZX_BMU_BPO_THRESH);
+	writel(ZX_BMU_BASE, priv->base + ZX_BMU_BPPE_BASE);
+	writel(ZX_BMU_BASE + ZX_BMU_JUMBO_BPPE_OFFSET,
+	       priv->base + ZX_BMU_JUMBO_BPPE_BASE);
+	writel(desc_base, priv->base + ZX_BMU_DESC_BASE);
+	writel(normal_base, priv->base + ZX_BMU_NORMAL_BASE);
+	writel(jumbo_base, priv->base + ZX_BMU_JUMBO_BASE);
+	writel(ZX_BMU_NORMAL_SIZE | ZX_BMU_JUMBO_SIZE << 16,
+	       priv->base + ZX_BMU_BUFFER_SIZE);
+	writel(ZX_BMU_NORMAL_COUNT << 16, priv->base + ZX_BMU_NORMAL_CFG);
+	writel(ZX_BMU_JUMBO_COUNT << 16, priv->base + ZX_BMU_JUMBO_CFG);
+	writel((ZX_BMU_NORMAL_COUNT >> 5) - 1,
+	       priv->base + ZX_BMU_NORMAL_INDEX_MAX);
+	writel((ZX_BMU_JUMBO_COUNT >> 5) - 1,
+	       priv->base + ZX_BMU_JUMBO_INDEX_MAX);
+	writel(ZX_BMU_NORMAL_COUNT << 16, priv->base + ZX_BMU_NORMAL_RLS_CFG);
+	writel(ZX_BMU_JUMBO_COUNT << 16, priv->base + ZX_BMU_JUMBO_RLS_CFG);
+	writel(ZX_BMU_NORMAL_COUNT, priv->base + ZX_BMU_NORMAL_COUNT_REG);
+	writel(ZX_BMU_JUMBO_COUNT, priv->base + ZX_BMU_JUMBO_COUNT_REG);
+	writel(ZX_GREG_BUFFER_USABLE_VALUE, priv->base + ZX_BMU_USABLE_SIZE);
+	writel(1, priv->base + ZX_BMU_ENABLE);
+	writel(0x01058080, priv->base + ZX_BMU_BPPI_THRESH);
+}
+
+static int zx_se_prepare(struct zx_eth_priv *priv)
+{
+	u32 value, base = ZX_SE_HASH_BASE >> 12;
+	u32 crc, bulk;
+	int ret, i;
+
+	ret = readl_poll_sleep_timeout(priv->pps + ZX_SE_PARSER_RAM_DONE, value,
+				       (value & ZX_SE_PARSER_RAM_MASK) ==
+				       ZX_SE_PARSER_RAM_MASK, 1, 1000);
+	if (ret) {
+		dev_err(priv->dev, "SE parser RAM initialization timed out: %#x\n",
+			value);
+		return ret;
+	}
+	ret = readl_poll_sleep_timeout(priv->pps + ZX_SE_SMMU0_RAM_DONE, value,
+				       value & ZX_SE_SMMU0_RAM_MASK, 1, 1000);
+	if (ret) {
+		dev_err(priv->dev, "SE SMMU0 RAM initialization timed out: %#x\n",
+			value);
+		return ret;
+	}
+	zx_update(priv->pps + ZX_SE_PARSER_DEBUG_CFG,
+		  ZX_SE_PARSER_DEBUG_MASK, 1);
+
+	/* Linux zx279133_se_hash_prepare(): one 16 MiB, depth-18 bulk 0. */
+	memset_io((void __iomem *)ZX_SE_HASH_BASE, 0,
+		  ZX_SE_HASH_REQUIRED_SIZE);
+	/* Publish the empty hash window before enabling hardware lookups. */
+	wmb();
+	for (i = 0; i < ZX_SE_SMMU1_HASH_REGS; i++)
+		writel(i ? 0 : base,
+		       priv->pps + ZX_SE_SMMU1_HASH_BASE + 4 * i);
+
+	/* CRC32 0x04c11db7, 512-bit buckets, 2^18 entries in bulk 0. */
+	crc = readl(priv->pps + ZX_SE_ALG_HASH_CRC) & ~GENMASK(15, 0);
+	/* The register descriptor shifts the eight logical bulk bits by one. */
+	bulk = (readl(priv->pps + ZX_SE_ALG_HASH_BULK) & ~GENMASK(8, 1)) |
+	       BIT(1);
+	writel(crc, priv->pps + ZX_SE_ALG_HASH_CRC);
+	writel(bulk, priv->pps + ZX_SE_ALG_HASH_BULK);
+	writel(18, priv->pps + ZX_SE_ALG_HASH_DEPTH0);
+	writel(0, priv->pps + ZX_SE_ALG_HASH_DEPTH1);
+	return 0;
+}
+
+static int zx_init_backing(struct zx_eth_priv *priv)
+{
+	phys_addr_t window;
+	int ret;
+
+	for (window = ZX_BMU_BASE; window <= ZX_SE_HASH_BASE;
+	     window += ZX_BACKING_WINDOW) {
+		phys_addr_t page;
+
+		for (page = window; page < window + ZX_BACKING_WINDOW;
+		     page += ZX_PAGE_SIZE) {
+			if (!lmb_is_reserved_flags(page, LMB_NOOVERWRITE)) {
+				dev_err(priv->dev,
+					"BMU/SE hash window %#llx is not LMB-reserved\n",
+					(unsigned long long)window);
+				return -ERANGE;
+			}
+		}
+	}
+	ret = zx_se_prepare(priv);
+	if (ret)
+		return ret;
+	zx_bmu_prepare(priv);
+	ret = zx_check_backing(priv);
+	if (ret) {
+		dev_err(priv->dev, "BMU/SE backing layout verification failed\n");
+		return ret;
+	}
 	return 0;
 }
 
@@ -384,14 +562,9 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 	if ((readl(priv->top + ZX_PON_GATE) & ZX_REQUIRED_CLOCKS) !=
 	    ZX_REQUIRED_CLOCKS ||
 	    (readl(priv->base + ZX_NP_READY) & ZX_NP_READY_MASK) !=
-	    ZX_NP_READY_MASK || !readl(priv->base + 0x3c000)) {
-		dev_err(priv->dev, "NPPT/BMU/clocks not initialized by firmware\n");
+	    ZX_NP_READY_MASK) {
+		dev_err(priv->dev, "NPPT/clocks not initialized by firmware\n");
 		return -EOPNOTSUPP;
-	}
-	ret = zx_check_backing(priv);
-	if (ret) {
-		dev_err(priv->dev, "inherited BMU/SE backing layout is unsupported\n");
-		return ret;
 	}
 	/* Reset bit 31 is shared NPPT bring-up state, not a PON-idle proof. */
 	for (i = 0; i < 4; i++) {
@@ -890,6 +1063,9 @@ static int zx_start(struct udevice *dev)
 		return 0;
 	if (!zx_shared.owned) {
 		ret = zx_check_handoff(priv);
+		if (ret)
+			return ret;
+		ret = zx_init_backing(priv);
 		if (ret)
 			return ret;
 		ret = zx_alloc_dma(priv);

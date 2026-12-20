@@ -43,6 +43,8 @@ boot 分区。
 尚未接入 LAN1（2.5G）、TFTP、HTTP 恢复、PON、USB、持久环境或刷写/升级流程。
 AN758x 的 Web 页面依赖其以太网驱动和板级升级逻辑，不能直接用于此 SoC。
 网口 PHY 建链之外，还需要移植 NPPT/IDM/BMU、微码和收发队列。
+（后续已接入 IDM、收发队列和 BMU/SE hash 初始化；时钟、PPU 路由和微码仍来自
+原厂 `np_init`，见下文「RAM 与入口约定」。）
 
 ## 构建入口（使用已有环境）
 
@@ -87,6 +89,7 @@ U-Boot 自身占用**；链接地址沿用不变。原厂保留的 `[0x91000000,
 | 区域 | 地址 / 范围 |
 | --- | --- |
 | 本阶段 MMU 普通内存窗口 | `[0x80000000, 0x88000000)`，128 MiB |
+| NPPT BMU / SE hash 保留窗口 | `[0x88000000, 0x8a000000)`，各 16 MiB，DTS `reserved-memory`（`LMB_NOOVERWRITE`），MMU 映射为 Device-nGnRnE |
 | U-Boot 链接/入口 | `0x86000000` |
 | 实测镜像占用 | `0x86000000` 起 435,240 B，止于 `0x8606a428`（含 Image 头与附加控制 DTB） |
 | 重定位、malloc、栈 | 从 `0x88000000` 向下分配，malloc 配额 16 MiB |
@@ -175,7 +178,7 @@ ZWRT 的固定 IPsec/SE-DDR 区域分别位于 `0x8f800000` 和 `0x91000000`，
 后者与原厂 LMB 保留区重合，可作为该 32 MiB 保留区用途的一条线索，但尚未证实。
 原厂 Linux 的 `/proc/iomem` 也只报 `91000000-92ffffff : reserved`（无驱动名），
 说明两端都不用这块内存，用途仍是推测。
-Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们猜固定地址。
+Linux 的动态 BMU/SE hash/IDM carveout 由内核分配。本阶段 U-Boot 驱动自己初始化 NPPT 的 BMU 与 SE hash：DTS 在 vendor RAM 中正式保留两个 16 MiB 窗口（BMU `0x88000000`、SE hash `0x89000000`，合计 32 MiB），由 LMB 以 `LMB_NOOVERWRITE` 预留，驱动首次 start 时按 Linux `zx279133_bmu_prepare()` / `zx279133_se_hash_prepare()` 的布局写入；IDM 仍由驱动自己初始化。
 
 ## 首次 RAM 启动
 

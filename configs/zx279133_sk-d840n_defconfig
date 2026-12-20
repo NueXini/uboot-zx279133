@@ -27,7 +27,8 @@ CONFIG_ENV_SOURCE_FILE="sk-d840n"
 CONFIG_ENV_IS_NOWHERE=y
 CONFIG_SYSRESET=y
 # CONFIG_SYSRESET_PSCI is not set
-# LAN2/LAN3/LAN4, manual networking only; NPPT state is inherited from firmware.
+# LAN2/LAN3/LAN4, manual networking only; firmware supplies clocks/routes,
+# U-Boot initializes BMU and SE hash backing.
 CONFIG_NET=y
 CONFIG_NET_LWIP=y
 CONFIG_ZX279133_ETH=y
