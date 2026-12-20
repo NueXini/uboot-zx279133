@@ -36,8 +36,11 @@ boot 分区。
   原厂 Linux 的 `zxwdt[0]: heartbeat 8 sec, clock 2048` 取 16 分频（若分频实为
   补丁里的 32，则实际超时约 2 s，仍在 5 s 等待窗口内）。
 - 串口 `loadb` / `loady`、FIT/Linux 启动命令及 `bootmenu`。
+- 继承 NPPT 的 LAN2/LAN3/LAN4 轮询以太网（SMAC1..3、硬件口 2..4、MDIO0 PHY
+  0xb..0xd）。三个端口共享一套 IDM/DMA，DTS 暴露 `eth0`/`eth1`/`eth2`，
+  可用 `ethact`/`ethprime` 选择，或由 `ethrotate` 轮询。
 
-尚未接入以太网、TFTP、HTTP 恢复、PON、USB、持久环境或刷写/升级流程。
+尚未接入 LAN1（2.5G）、TFTP、HTTP 恢复、PON、USB、持久环境或刷写/升级流程。
 AN758x 的 Web 页面依赖其以太网驱动和板级升级逻辑，不能直接用于此 SoC。
 网口 PHY 建链之外，还需要移植 NPPT/IDM/BMU、微码和收发队列。
 

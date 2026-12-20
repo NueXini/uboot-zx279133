@@ -51,9 +51,8 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
-#define ZX_PORT			2
-#define ZX_SMAC_INDEX		1
-#define ZX_PHY_ADDR		0xb
+#define ZX_LAN2_PORT		2
+#define ZX_LAN2_SMAC		1
 #define ZX_SMAC(i)		(0x40000 * ((i) + 1))
 #define ZX_IDM			0x280000
 #define ZX_RESET		0x2c0004
@@ -63,8 +62,8 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_IDM_ACLK		BIT(0)
 #define ZX_REQUIRED_CLOCKS	(BIT(0) | BIT(1) | BIT(2) | BIT(7))
 #define ZX_SOPC_GATE		BIT(4)
-#define ZX_SOPC_READY		(0x34294 + 4 * ZX_SMAC_INDEX)
-#define ZX_SOPC_SEND		(0x342b0 + 4 * ZX_SMAC_INDEX)
+#define ZX_SOPC_READY(i)	(0x34294 + 4 * (i))
+#define ZX_SOPC_SEND(i)		(0x342b0 + 4 * (i))
 #define ZX_SPA_CMD		0x8054
 #define ZX_SPA_DONE		0x8058
 #define ZX_SPA_DATA		0x805c
@@ -74,6 +73,7 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_SPA_MAC_LO		0x8304
 #define ZX_SMMU_CMD		0x48004
 #define ZX_SMMU_ADDR		0x48008
+#define ZX_SMMU_WDATA		0x4800c
 #define ZX_SMMU_DONE		0x4801c
 #define ZX_SMMU_RDATA		0x48024
 #define ZX_MF_BLOCK		17106
@@ -116,12 +116,7 @@ static_assert(ZX_RX_DESC_SIZE <= ZX_RX_NC_SIZE);
 static_assert(ZX_RX_NC_SIZE == MMU_SECTION_SIZE);
 static_assert(ZX_BOUNCE_OFFSET + ZX_PAGE_SIZE <= ZX_DMA_SIZE);
 
-struct zx_eth_priv {
-	struct udevice *dev;
-	struct udevice *mdio;
-	void __iomem *base;
-	void __iomem *pps;
-	void __iomem *top;
+struct zx_eth_shared {
 	phys_addr_t dma_phys;
 	u8 *dma;
 	struct zx_desc *rx;
@@ -133,7 +128,6 @@ struct zx_eth_priv {
 	u16 tx_prod;
 	bool posted[ZX_POOL_COUNT];
 	bool owned;
-	bool running;
 	bool fault;
 	bool gated;
 	bool tx_pending;
@@ -141,7 +135,25 @@ struct zx_eth_priv {
 	int held_buf;
 	int held_queue;
 	int held_len;
+	struct udevice *held_dev;
 	u8 cursor;
+	u32 running_mask;
+};
+
+struct zx_eth_priv {
+	struct udevice *dev;
+	struct udevice *mdio;
+	void __iomem *base;
+	void __iomem *pps;
+	void __iomem *top;
+	unsigned int hw_port;
+	unsigned int smac_index;
+	int phy_addr;
+	bool running;
+};
+
+static struct zx_eth_shared zx_shared = {
+	.held_buf = -1,
 };
 
 /* Payload cache maintenance only: RX descriptors use a noncacheable mapping. */
@@ -166,11 +178,16 @@ static void zx_update(void __iomem *reg, u32 clear, u32 set)
 	writel((readl(reg) & ~clear) | set, reg);
 }
 
+static void zx_smac_down_idx(struct zx_eth_priv *priv, unsigned int index)
+{
+	writel(0, priv->base + ZX_SOPC_SEND(index));
+	zx_update(priv->base + ZX_SMAC(index), 3, 0);
+	readl(priv->base + ZX_SMAC(index));
+}
+
 static void zx_smac_down(struct zx_eth_priv *priv)
 {
-	writel(0, priv->base + ZX_SOPC_SEND);
-	zx_update(priv->base + ZX_SMAC(ZX_SMAC_INDEX), 3, 0);
-	readl(priv->base + ZX_SMAC(ZX_SMAC_INDEX));
+	zx_smac_down_idx(priv, priv->smac_index);
 }
 
 static void zx_gate(struct zx_eth_priv *priv)
@@ -181,16 +198,20 @@ static void zx_gate(struct zx_eth_priv *priv)
 	readl(priv->top + ZX_PON_GATE);
 	/* Complete the gate write before any subsequent CPU ownership change. */
 	mb();
-	priv->gated = true;
-	priv->running = false;
+	zx_shared.gated = true;
 }
 
 static int zx_fault(struct zx_eth_priv *priv, const char *reason)
 {
+	unsigned int i;
+
 	dev_err(priv->dev, "%s; DMA storage retained, reset required\n", reason);
-	zx_smac_down(priv);
+	for (i = 0; i < 4; i++)
+		if (zx_shared.running_mask & BIT(i))
+			zx_smac_down_idx(priv, i);
+	zx_shared.running_mask = 0;
 	zx_gate(priv);
-	priv->fault = true;
+	zx_shared.fault = true;
 	return -EIO;
 }
 
@@ -218,6 +239,26 @@ out:
 	return ret;
 }
 
+static int zx_spa_write(struct zx_eth_priv *priv, u32 mem, u32 addr, u32 data)
+{
+	u32 gate = readl(priv->base + 0xb8);
+	u32 status;
+	int ret;
+
+	if (gate & ZX_SPA_GATE)
+		writel(gate & ~ZX_SPA_GATE, priv->base + 0xb8);
+	ret = readl_poll_sleep_timeout(priv->base + ZX_SPA_DONE, status,
+				       status & BIT(0), 1, 1000);
+	if (!ret) {
+		zx_update(priv->base + ZX_SPA_CMD, GENMASK(27, 0),
+			  mem << 20 | addr);
+		writel(data, priv->base + ZX_SPA_DATA);
+	}
+	if (gate & ZX_SPA_GATE)
+		writel(gate, priv->base + 0xb8);
+	return ret;
+}
+
 static int zx_smmu_read(struct zx_eth_priv *priv, u32 block, u32 data[4])
 {
 	u32 gate = readl(priv->pps + 0x1c);
@@ -239,6 +280,32 @@ static int zx_smmu_read(struct zx_eth_priv *priv, u32 block, u32 data[4])
 		for (i = 0; i < 4; i++)
 			data[i] = readl(priv->pps + ZX_SMMU_RDATA + 4 * (3 - i));
 out:
+	if (paused)
+		writel(gate, priv->pps + 0x1c);
+	return ret;
+}
+
+static int zx_smmu_write(struct zx_eth_priv *priv, u32 block,
+			 const u32 data[4])
+{
+	u32 gate = readl(priv->pps + 0x1c);
+	u32 status;
+	bool paused = (gate & GENMASK(12, 0)) == 1;
+	int ret, i;
+
+	if (paused)
+		writel(gate & ~BIT(0), priv->pps + 0x1c);
+	ret = readl_poll_sleep_timeout(priv->pps + ZX_SMMU_DONE, status,
+				       status & 3, 1, 1000);
+	if (!ret) {
+		zx_update(priv->pps + ZX_SMMU_ADDR, GENMASK(27, 0), block << 7);
+		for (i = 3; i >= 0; i--)
+			writel(data[i], priv->pps + ZX_SMMU_WDATA + 4 * i);
+		zx_update(priv->pps + ZX_SMMU_CMD, GENMASK(31, 11),
+			  0x8c000000);
+		ret = readl_poll_sleep_timeout(priv->pps + ZX_SMMU_DONE, status,
+					       status & 3, 1, 1000);
+	}
 	if (paused)
 		writel(gate, priv->pps + 0x1c);
 	return ret;
@@ -328,7 +395,7 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 	}
 	/* Reset bit 31 is shared NPPT bring-up state, not a PON-idle proof. */
 	for (i = 0; i < 4; i++) {
-		if (i != ZX_SMAC_INDEX &&
+		if (i != ZX_LAN2_SMAC && i != 2 && i != 3 &&
 		    (readl(priv->base + ZX_SMAC(i)) & 3))
 			goto busy;
 	}
@@ -349,12 +416,12 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 		return ret;
 	if ((value & GENMASK(23, 0)) != 0x463)
 		goto route;
-	ret = zx_spa_read(priv, ZX_PORT, 0, &value);
+	ret = zx_spa_read(priv, ZX_LAN2_PORT, 0, &value);
 	if (ret)
 		return ret;
 	if ((value & GENMASK(23, 0)) != 0x463)
 		goto route;
-	ret = zx_spa_read(priv, ZX_PORT, 19, &value);
+	ret = zx_spa_read(priv, ZX_LAN2_PORT, 19, &value);
 	if (ret)
 		return ret;
 	if (value != 0x148c0000)
@@ -369,13 +436,13 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 		return ret;
 	if (!(data[3] & BIT(18)))
 		goto route;
-	ret = zx_smmu_read(priv, ZX_MF_BLOCK + ZX_PORT, data);
+	ret = zx_smmu_read(priv, ZX_MF_BLOCK + ZX_LAN2_PORT, data);
 	if (ret)
 		return ret;
 	if (data[1] != 0x0e014400 || data[2] != 0x1f1 ||
 	    data[3] != 0x148c0000)
 		goto route;
-	ret = zx_smmu_read(priv, ZX_PORT_TYPE_BLOCK + ZX_PORT, data);
+	ret = zx_smmu_read(priv, ZX_PORT_TYPE_BLOCK + ZX_LAN2_PORT, data);
 	if (ret)
 		return ret;
 	if (data[0] != 0x40 || !(data[3] & BIT(31)))
@@ -387,7 +454,8 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 	    data[2] != 0xffffffff || data[3] != 0x3fff)
 		goto route;
 	for (i = 0; i < ARRAY_SIZE(zx_lan_pro); i++) {
-		ret = zx_smmu_read(priv, ZX_PRO_BLOCK + ZX_PORT * 16 + i, data);
+		ret = zx_smmu_read(priv, ZX_PRO_BLOCK + ZX_LAN2_PORT * 16 + i,
+				   data);
 		if (ret)
 			return ret;
 		if (memcmp(data, zx_lan_pro[i], sizeof(data)))
@@ -405,18 +473,96 @@ busy:
 	dev_err(priv->dev, "shared NPPT ingress/IDM already owned; takeover refused\n");
 	return -EBUSY;
 route:
-	dev_err(priv->dev, "inherited PPU direct-LAN2 route is incompatible\n");
+	dev_err(priv->dev, "inherited PPU direct-LAN route is incompatible\n");
 	return -EOPNOTSUPP;
+}
+
+static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
+{
+	u32 attr19 = 0x148c0000;
+	u32 mf_entry[4] = { 0, 0x0e014400, 0x000001f1, attr19 };
+	u32 sdt6_entry[4] = { 0x00000040, 0, 0, BIT(31) };
+	u32 value;
+	int i, ret;
+
+	ret = zx_spa_read(priv, 0, 0, &value);
+	if (ret)
+		return ret;
+	if ((value & GENMASK(23, 0)) != 0x463)
+		return -EOPNOTSUPP;
+	ret = zx_spa_read(priv, hw_port, 0, &value);
+	if (ret)
+		return ret;
+	value = (value & ~GENMASK(23, 0)) | 0x463;
+	ret = zx_spa_write(priv, hw_port, 0, value);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 1, 0x0000088f);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 10, 0x01f4000c);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 13, 0x00008008);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 17, 0x0e014400);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 18, 0x000001f1);
+	if (ret)
+		return ret;
+	ret = zx_spa_write(priv, hw_port, 19, attr19);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(zx_lan_pro); i++) {
+		ret = zx_smmu_write(priv, ZX_PRO_BLOCK + hw_port * 16 + i,
+				    zx_lan_pro[i]);
+		if (ret)
+			return ret;
+	}
+	ret = zx_smmu_write(priv, ZX_MF_BLOCK + hw_port, mf_entry);
+	if (ret)
+		return ret;
+	return zx_smmu_write(priv, ZX_PORT_TYPE_BLOCK + hw_port, sdt6_entry);
+}
+
+static int zx_bringup_routes(struct zx_eth_priv *priv)
+{
+	static const u32 pkt_type[] = { 0, 1, 128, 129 };
+	unsigned int i, port;
+	int ret;
+
+	for (i = 1; i <= 3; i++)
+		zx_smac_down_idx(priv, i);
+	ret = zx_spa_write(priv, 0, 10, 0x01f4000c);
+	if (ret)
+		return ret;
+	for (port = 2; port <= 4; port++) {
+		ret = zx_port_route_init(priv, port);
+		if (ret) {
+			dev_err(priv->dev, "failed to program LAN%u direct-port route\n",
+				port);
+			return ret;
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(pkt_type); i++) {
+		ret = zx_spa_write(priv, 0x40, pkt_type[i], 0x00f7c000);
+		if (ret)
+			return ret;
+	}
+	return 0;
 }
 
 static int zx_phy_read(struct zx_eth_priv *priv, int reg)
 {
-	return dm_mdio_read(priv->mdio, ZX_PHY_ADDR, MDIO_DEVAD_NONE, reg);
+	return dm_mdio_read(priv->mdio, priv->phy_addr, MDIO_DEVAD_NONE, reg);
 }
 
 static int zx_phy_write(struct zx_eth_priv *priv, int reg, u16 value)
 {
-	return dm_mdio_write(priv->mdio, ZX_PHY_ADDR, MDIO_DEVAD_NONE, reg, value);
+	return dm_mdio_write(priv->mdio, priv->phy_addr, MDIO_DEVAD_NONE,
+			     reg, value);
 }
 
 static int zx_phy_start(struct zx_eth_priv *priv)
@@ -426,7 +572,7 @@ static int zx_phy_start(struct zx_eth_priv *priv)
 	int ret, id1, id2, control, status;
 
 	if (!ofnode_valid(phy) ||
-	    ofnode_read_u32_default(phy, "reg", -1) != ZX_PHY_ADDR)
+	    ofnode_read_u32_default(phy, "reg", -1) != priv->phy_addr)
 		return -EINVAL;
 	ret = uclass_get_device_by_ofnode(UCLASS_MDIO, ofnode_get_parent(phy),
 					 &priv->mdio);
@@ -485,29 +631,31 @@ static int zx_phy_start(struct zx_eth_priv *priv)
 		}
 		mdelay(10);
 	} while (get_timer(start) < 10000);
-	dev_err(priv->dev, "LAN2 requires a 1000BASE-T full-duplex link\n");
+	dev_err(priv->dev, "LAN%u requires a 1000BASE-T full-duplex link\n",
+		priv->hw_port);
 	return -ETIMEDOUT;
 }
 
 static int zx_smac_up(struct zx_eth_priv *priv)
 {
-	void __iomem *smac = priv->base + ZX_SMAC(ZX_SMAC_INDEX);
+	unsigned int index = priv->smac_index;
+	void __iomem *smac = priv->base + ZX_SMAC(index);
 	u32 gate, reset, value;
 	int ret;
 
 	zx_update(priv->base + 0x200018, 0, BIT(12));
-	zx_update(priv->base + 0x14 + 4 * ZX_SMAC_INDEX, GENMASK(25, 23), 0);
-	value = readl(priv->base + 0x34 + 4 * ZX_SMAC_INDEX);
+	zx_update(priv->base + 0x14 + 4 * index, GENMASK(25, 23), 0);
+	value = readl(priv->base + 0x34 + 4 * index);
 	writel((value ?: 0x01010080) & ~BIT(18),
-	       priv->base + 0x34 + 4 * ZX_SMAC_INDEX);
+	       priv->base + 0x34 + 4 * index);
 	gate = readl(priv->base + 0xb8);
 	writel(gate & ~ZX_SOPC_GATE, priv->base + 0xb8);
-	writel(0, priv->base + ZX_SOPC_SEND);
+	writel(0, priv->base + ZX_SOPC_SEND(index));
 	writel(0x00ba2200, smac);
 	reset = readl(priv->base + ZX_RESET);
-	writel(reset & ~BIT(ZX_SMAC_INDEX), priv->base + ZX_RESET);
+	writel(reset & ~BIT(index), priv->base + ZX_RESET);
 	udelay(1800);
-	writel(reset | BIT(ZX_SMAC_INDEX), priv->base + ZX_RESET);
+	writel(reset | BIT(index), priv->base + ZX_RESET);
 	writel(0x3fff, smac + 4);
 	writel(0x80000001, smac + 8);
 	writel(0xffff0006, smac + 0x18);
@@ -517,13 +665,13 @@ static int zx_smac_up(struct zx_eth_priv *priv)
 	zx_update(smac + 0xd30, 0, BIT(5));
 	/* 330 smac_link_up: GMII 1000M/full, RX_EN|TX_EN. */
 	writel((0x00fa2203 & ~BIT(15)) | BIT(13), smac);
-	zx_update(priv->base + 0x343f0, BIT(ZX_SMAC_INDEX), 0);
-	ret = readl_poll_sleep_timeout(priv->base + ZX_SOPC_READY, value,
+	zx_update(priv->base + 0x343f0, BIT(index), 0);
+	ret = readl_poll_sleep_timeout(priv->base + ZX_SOPC_READY(index), value,
 				       value & BIT(0), 100, 10000);
 	if (!ret) {
 		/* Vendor SOPC settle interval: 4295..4395 us, patch 330. */
 		mdelay(5);
-		writel(1, priv->base + ZX_SOPC_SEND);
+		writel(1, priv->base + ZX_SOPC_SEND(index));
 	} else {
 		zx_smac_down(priv);
 	}
@@ -533,21 +681,22 @@ static int zx_smac_up(struct zx_eth_priv *priv)
 
 static u8 *zx_buffer(struct zx_eth_priv *priv, unsigned int index)
 {
-	return priv->dma + ZX_POOL_OFFSET + index * ZX_PAGE_SIZE + ZX_PAYLOAD_OFFSET;
+	return zx_shared.dma + ZX_POOL_OFFSET + index * ZX_PAGE_SIZE +
+	       ZX_PAYLOAD_OFFSET;
 }
 
 static void zx_post_buffer(struct zx_eth_priv *priv, unsigned int index)
 {
-	u32 address = priv->dma_phys + ZX_POOL_OFFSET + index * ZX_PAGE_SIZE +
-		      ZX_PAYLOAD_OFFSET;
+	u32 address = zx_shared.dma_phys + ZX_POOL_OFFSET +
+		      index * ZX_PAGE_SIZE + ZX_PAYLOAD_OFFSET;
 
 	/* Flush+invalidate ownership before DMA may write this payload again. */
 	zx_flush(zx_buffer(priv, index), ZX_PAGE_SIZE - ZX_PAYLOAD_OFFSET);
 	zx_invalidate(zx_buffer(priv, index), ZX_PAGE_SIZE - ZX_PAYLOAD_OFFSET);
-	priv->bp[priv->bp_prod] = cpu_to_be32(address);
-	zx_flush(&priv->bp[priv->bp_prod], sizeof(*priv->bp));
-	priv->bp_prod = (priv->bp_prod + 1) & (ZX_BP_DEPTH - 1);
-	priv->posted[index] = true;
+	zx_shared.bp[zx_shared.bp_prod] = cpu_to_be32(address);
+	zx_flush(&zx_shared.bp[zx_shared.bp_prod], sizeof(*zx_shared.bp));
+	zx_shared.bp_prod = (zx_shared.bp_prod + 1) & (ZX_BP_DEPTH - 1);
+	zx_shared.posted[index] = true;
 }
 
 static void zx_idm_init(struct zx_eth_priv *priv)
@@ -557,9 +706,9 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	unsigned int i;
 
 	/* RX descriptors are Device/noncacheable; do not run cached memset on them. */
-	memset_io(priv->rx, 0, ZX_RX_NC_SIZE);
-	memset(priv->dma + ZX_RX_NC_SIZE, 0, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
-	zx_flush(priv->dma + ZX_RX_NC_SIZE, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
+	memset_io(zx_shared.rx, 0, ZX_RX_NC_SIZE);
+	memset(zx_shared.dma + ZX_RX_NC_SIZE, 0, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
+	zx_flush(zx_shared.dma + ZX_RX_NC_SIZE, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
 	/* Geometry/configuration exactly follows patch 330 idm_tx_configure(). */
 	value = readl(idm);
 	value |= 0x000f0000;
@@ -567,7 +716,7 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	value |= 0x00003000;
 	value = (value & 0x8fffffff) | BIT(28);
 	writel(value, idm);
-	writel(priv->dma_phys, idm + 8);
+	writel(zx_shared.dma_phys, idm + 8);
 	writel(0, idm + 0xc);
 	writel(128, idm + 0x10);
 	for (i = 0x14; i <= 0x34; i += 4)
@@ -591,18 +740,18 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	writel(0, idm + 0x124);
 	writel(0xf49, idm + 0x3fc);
 	writel(7, idm + 0x5c0);
-	writel(priv->dma_phys + ZX_FREE_OFFSET, idm + 0x104);
-	writel(priv->dma_phys + ZX_FREE_OFFSET + 0x4000, idm + 0x108);
-	writel(priv->dma_phys + ZX_FREE_OFFSET + 0x8000, idm + 0x118);
-	writel(priv->dma_phys + ZX_FREE_OFFSET + 0x48000, idm + 0x11c);
-	writel(priv->dma_phys + ZX_FREE_OFFSET + 0x88000, idm + 0x408);
+	writel(zx_shared.dma_phys + ZX_FREE_OFFSET, idm + 0x104);
+	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x4000, idm + 0x108);
+	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x8000, idm + 0x118);
+	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x48000, idm + 0x11c);
+	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x88000, idm + 0x408);
 	writel(0x3d00, idm + 0x10c);
 	writel(0x3d00, idm + 0x110);
 	writel(0x3d00, idm + 0x40c);
-	priv->tx_done = readl(idm + ZX_TX_DONE) & 0xffff;
-	priv->tx_prod = priv->tx_done & (ZX_TX_DEPTH - 1);
-	writel(priv->dma_phys + ZX_TX_OFFSET, idm + 4);
-	priv->owned = true;
+	zx_shared.tx_done = readl(idm + ZX_TX_DONE) & 0xffff;
+	zx_shared.tx_prod = zx_shared.tx_done & (ZX_TX_DEPTH - 1);
+	writel(zx_shared.dma_phys + ZX_TX_OFFSET, idm + 4);
+	zx_shared.owned = true;
 	for (i = 0; i < ZX_POOL_COUNT; i++)
 		zx_post_buffer(priv, i);
 	/* Publish the complete BE supply ring before its initial credit count. */
@@ -614,14 +763,17 @@ static int zx_write_hwaddr(struct udevice *dev)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
 	struct eth_pdata *pdata = dev_get_plat(dev);
+	unsigned int slot;
 
 	/* eth-uclass calls this during enumeration; keep enumeration passive. */
 	if (!priv->running)
 		return 0;
 	if (!is_valid_ethaddr(pdata->enetaddr))
 		return -EINVAL;
-	writel(get_unaligned_be32(pdata->enetaddr + 2), priv->base + ZX_SPA_MAC_HI);
-	zx_update(priv->base + ZX_SPA_MAC_LO, GENMASK(15, 0),
+	slot = priv->hw_port - 2;
+	writel(get_unaligned_be32(pdata->enetaddr + 2),
+	       priv->base + ZX_SPA_MAC_HI + 8 * slot);
+	zx_update(priv->base + ZX_SPA_MAC_LO + 8 * slot, GENMASK(15, 0),
 		  get_unaligned_be16(pdata->enetaddr));
 	return 0;
 }
@@ -632,6 +784,8 @@ static int zx_read_rom_hwaddr(struct udevice *dev)
 	struct eth_pdata *pdata = dev_get_plat(dev);
 	const char *serial;
 	u32 hi, lo, hash;
+	u8 base[ETH_ALEN];
+	bool found = false, from_serial = false;
 	int i;
 
 	/* Do not enable NPPT just to read a MAC at boot. */
@@ -639,52 +793,64 @@ static int zx_read_rom_hwaddr(struct udevice *dev)
 		for (i = 0; i < 8; i++) {
 			hi = readl(priv->base + ZX_SPA_MAC_HI + i * 8);
 			lo = readl(priv->base + ZX_SPA_MAC_LO + i * 8);
-			put_unaligned_be16(lo & 0xffff, pdata->enetaddr);
-			put_unaligned_be32(hi, pdata->enetaddr + 2);
-			if (is_valid_ethaddr(pdata->enetaddr))
-				return 0;
+			put_unaligned_be16(lo & 0xffff, base);
+			put_unaligned_be32(hi, base + 2);
+			if (is_valid_ethaddr(base)) {
+				found = true;
+				break;
+			}
 		}
 	}
-	/* eth-uclass also honors ethaddr and permits an explicit override. */
-	if (eth_env_get_enetaddr("ethaddr", pdata->enetaddr))
-		return 0;
-	serial = env_get("serial#");
-	if (serial && *serial) {
-		/* Stable local address only when a per-device identity is supplied. */
-		hash = crc32(0, (const u8 *)serial, strlen(serial));
-		pdata->enetaddr[0] = 0x02;
-		pdata->enetaddr[1] = 0x13;
-		put_unaligned_be32(hash, pdata->enetaddr + 2);
-		printf("LAN2: using local MAC %pM derived from serial#; ethaddr overrides it\n",
-		       pdata->enetaddr);
-		return 0;
+	/* eth-uclass also honors ethaddr/ethNaddr and permits an override. */
+	if (!found && eth_env_get_enetaddr("ethaddr", base))
+		found = true;
+	if (!found) {
+		serial = env_get("serial#");
+		if (serial && *serial) {
+			/* Stable local address only when a per-device identity is supplied. */
+			hash = crc32(0, (const u8 *)serial, strlen(serial));
+			base[0] = 0x02;
+			base[1] = 0x13;
+			put_unaligned_be32(hash, base + 2);
+			found = true;
+			from_serial = true;
+		}
 	}
-	memset(pdata->enetaddr, 0, ETH_ALEN);
-	dev_err(dev, "no inherited MAC or serial#; set a unique ethaddr\n");
-	return -ENODATA;
+	if (!found || !is_valid_ethaddr(base)) {
+		memset(pdata->enetaddr, 0, ETH_ALEN);
+		dev_err(dev, "no inherited MAC or serial#; set a unique ethaddr\n");
+		return -ENODATA;
+	}
+	memcpy(pdata->enetaddr, base, ETH_ALEN);
+	if (priv->hw_port > 2)
+		pdata->enetaddr[5] ^= priv->hw_port - 2;
+	if (from_serial)
+		printf("LAN%u: using local MAC %pM derived from serial#; ethaddr overrides it\n",
+		       priv->hw_port, pdata->enetaddr);
+	return 0;
 }
 
 static int zx_alloc_dma(struct zx_eth_priv *priv)
 {
 	phys_addr_t page;
 
-	if (priv->dma)
+	if (zx_shared.dma)
 		return 0;
 	if (!dcache_status() || !gd->arch.tlb_emerg) {
 		dev_err(priv->dev, "RX descriptors require initialized ARMv8 MMU tables\n");
 		return -EOPNOTSUPP;
 	}
 	/* Isolate a complete 2 MiB MMU block; never change another heap user's PTE. */
-	priv->dma = memalign(MMU_SECTION_SIZE, ZX_DMA_SIZE);
-	if (!priv->dma)
+	zx_shared.dma = memalign(MMU_SECTION_SIZE, ZX_DMA_SIZE);
+	if (!zx_shared.dma)
 		return -ENOMEM;
-	priv->dma_phys = map_to_sysmem(priv->dma);
+	zx_shared.dma_phys = map_to_sysmem(zx_shared.dma);
 	/* Keep all 62 MiB of kernel preparation and all 32 MiB of HTTP RAM. */
-	if (priv->dma_phys < 0x86000000ULL ||
-	    priv->dma_phys + ZX_DMA_SIZE > 0x88000000ULL ||
-	    !IS_ALIGNED(priv->dma_phys, MMU_SECTION_SIZE))
+	if (zx_shared.dma_phys < 0x86000000ULL ||
+	    zx_shared.dma_phys + ZX_DMA_SIZE > 0x88000000ULL ||
+	    !IS_ALIGNED(zx_shared.dma_phys, MMU_SECTION_SIZE))
 		goto invalid;
-	for (page = priv->dma_phys; page < priv->dma_phys + ZX_DMA_SIZE;
+	for (page = zx_shared.dma_phys; page < zx_shared.dma_phys + ZX_DMA_SIZE;
 	     page += ZX_PAGE_SIZE) {
 		if (!lmb_is_reserved_flags(page, LMB_NOOVERWRITE))
 			goto invalid;
@@ -696,41 +862,47 @@ static int zx_alloc_dma(struct zx_eth_priv *priv)
 	 * This uses the same ARM MMU API as zynq_gem/mvneta, on a whole L2 block:
 	 * no extra page-table split or arch/board changes are needed.
 	 */
-	zx_flush(priv->dma, ZX_RX_NC_SIZE);
-	zx_invalidate(priv->dma, ZX_RX_NC_SIZE);
-	mmu_set_region_dcache_behaviour(priv->dma_phys, ZX_RX_NC_SIZE, DCACHE_OFF);
-	priv->rx_uncached = true;
-	priv->rx = (struct zx_desc *)priv->dma;
-	priv->tx = (struct zx_desc *)(priv->dma + ZX_TX_OFFSET);
-	priv->bp = (__be32 *)(priv->dma + ZX_FREE_OFFSET);
+	zx_flush(zx_shared.dma, ZX_RX_NC_SIZE);
+	zx_invalidate(zx_shared.dma, ZX_RX_NC_SIZE);
+	mmu_set_region_dcache_behaviour(zx_shared.dma_phys, ZX_RX_NC_SIZE,
+					DCACHE_OFF);
+	zx_shared.rx_uncached = true;
+	zx_shared.rx = (struct zx_desc *)zx_shared.dma;
+	zx_shared.tx = (struct zx_desc *)(zx_shared.dma + ZX_TX_OFFSET);
+	zx_shared.bp = (__be32 *)(zx_shared.dma + ZX_FREE_OFFSET);
 	return 0;
 invalid:
 	dev_err(priv->dev, "DMA allocation is outside reserved U-Boot heap\n");
-	free(priv->dma);
-	priv->dma = NULL;
+	free(zx_shared.dma);
+	zx_shared.dma = NULL;
 	return -ERANGE;
 }
 
 static int zx_start(struct udevice *dev)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
+	bool first = false;
 	int ret;
 
-	if (priv->fault)
+	if (zx_shared.fault)
 		return -EIO;
 	if (priv->running)
 		return 0;
-	if (!priv->owned) {
+	if (!zx_shared.owned) {
 		ret = zx_check_handoff(priv);
 		if (ret)
 			return ret;
 		ret = zx_alloc_dma(priv);
 		if (ret)
 			return ret;
-	} else if (priv->gated) {
+		ret = zx_bringup_routes(priv);
+		if (ret)
+			goto fail;
+		first = true;
+	} else if (zx_shared.gated) {
 		zx_update(priv->top + ZX_PON_GATE, 0, ZX_IDM_ACLK);
 		readl(priv->top + ZX_PON_GATE);
-		priv->gated = false;
+		zx_shared.gated = false;
 	}
 	zx_smac_down(priv);
 	/* Internal GE PHYs require the NPPT 25 MHz reference before MDIO. */
@@ -738,30 +910,36 @@ static int zx_start(struct udevice *dev)
 	ret = zx_phy_start(priv);
 	if (ret)
 		goto fail;
-	if (!priv->owned)
+	if (first)
 		zx_idm_init(priv);
 	priv->running = true;
+	zx_shared.running_mask |= BIT(priv->smac_index);
 	ret = zx_write_hwaddr(dev);
 	if (ret)
 		goto fail;
 	ret = zx_smac_up(priv);
 	if (ret)
 		goto fail;
-	printf("LAN2: SMAC1 / MDIO0 PHY 0xb, 1000 Mbps full duplex (inherited NPPT)\n");
+	printf("LAN%u: SMAC%u / MDIO0 PHY 0x%x, 1000 Mbps full duplex (inherited NPPT)\n",
+	       priv->hw_port, priv->smac_index, priv->phy_addr);
 	return 0;
 fail:
 	zx_smac_down(priv);
-	if (priv->owned) {
-		zx_gate(priv);
+	priv->running = false;
+	zx_shared.running_mask &= ~BIT(priv->smac_index);
+	if (zx_shared.owned) {
+		if (!zx_shared.running_mask)
+			zx_gate(priv);
 	} else {
 		/* No DMA address was published; restore ordinary heap attributes. */
-		if (priv->rx_uncached) {
-			mmu_set_region_dcache_behaviour(priv->dma_phys, ZX_RX_NC_SIZE,
-						DCACHE_WRITEBACK);
-			priv->rx_uncached = false;
+		if (zx_shared.rx_uncached) {
+			mmu_set_region_dcache_behaviour(zx_shared.dma_phys,
+							ZX_RX_NC_SIZE,
+							DCACHE_WRITEBACK);
+			zx_shared.rx_uncached = false;
 		}
-		free(priv->dma);
-		priv->dma = NULL;
+		free(zx_shared.dma);
+		zx_shared.dma = NULL;
 	}
 	return ret;
 }
@@ -772,21 +950,21 @@ static int zx_tx_wait(struct zx_eth_priv *priv)
 	u16 delta;
 	int ret;
 
-	if (!priv->tx_pending)
+	if (!zx_shared.tx_pending)
 		return 0;
 	ret = readl_poll_sleep_timeout(priv->base + ZX_IDM + ZX_TX_DONE, done,
-				       (u16)(done - priv->tx_done) != 0,
+				       (u16)(done - zx_shared.tx_done) != 0,
 				       10, ZX_TX_TIMEOUT_US);
 	if (ret)
 		return ret;
-	delta = (u16)(done - priv->tx_done);
+	delta = (u16)(done - zx_shared.tx_done);
 	if (delta != 1)
 		return -EIO;
 	/* Observe the completion before reusing the TX descriptor and bounce. */
 	mb();
-	priv->tx_done = done;
-	priv->tx_prod = (priv->tx_prod + 1) & (ZX_TX_DEPTH - 1);
-	priv->tx_pending = false;
+	zx_shared.tx_done = done;
+	zx_shared.tx_prod = (zx_shared.tx_prod + 1) & (ZX_TX_DEPTH - 1);
+	zx_shared.tx_pending = false;
 	return 0;
 }
 
@@ -794,28 +972,28 @@ static int zx_send(struct udevice *dev, void *packet, int length)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
 	struct zx_desc *desc;
-	u8 *bounce = priv->dma + ZX_BOUNCE_OFFSET;
+	u8 *bounce = zx_shared.dma + ZX_BOUNCE_OFFSET;
 	int ret, size;
 
-	if (!priv->running || priv->fault)
+	if (!priv->running || zx_shared.fault)
 		return -ENETDOWN;
 	if (length < ETH_HLEN || length > ZX_FRAME_MAX)
 		return -EMSGSIZE;
-	if (priv->tx_pending)
+	if (zx_shared.tx_pending)
 		return -EBUSY;
 	size = max(length, ETH_ZLEN);
 	memcpy(bounce, packet, length);
 	if (size > length)
 		memset(bounce + length, 0, size - length);
 	zx_flush(bounce, size);
-	desc = priv->tx + ZX_TX_QUEUE * ZX_TX_DEPTH + priv->tx_prod;
+	desc = zx_shared.tx + ZX_TX_QUEUE * ZX_TX_DEPTH + zx_shared.tx_prod;
 	memset(desc, 0, sizeof(*desc));
-	desc->address = cpu_to_le32(priv->dma_phys + ZX_BOUNCE_OFFSET);
+	desc->address = cpu_to_le32(zx_shared.dma_phys + ZX_BOUNCE_OFFSET);
 	desc->length_flags = cpu_to_le32((size << 1) | 0x0f000000);
-	desc->metadata[0] = cpu_to_le32(0x00400000 | ZX_PORT << 16);
+	desc->metadata[0] = cpu_to_le32(0x00400000 | priv->hw_port << 16);
 	desc->metadata[4] = cpu_to_le32(0x08000000);
 	zx_flush(desc, sizeof(*desc));
-	priv->tx_pending = true;
+	zx_shared.tx_pending = true;
 	/* Payload and descriptor must reach RAM before the TX doorbell. */
 	wmb();
 	writel(1 << 17, priv->base + ZX_IDM + ZX_TX_DOORBELL);
@@ -829,20 +1007,21 @@ static int zx_send(struct udevice *dev, void *packet, int length)
 
 static int zx_release(struct zx_eth_priv *priv)
 {
-	unsigned int queue = priv->held_queue;
-	unsigned int index = priv->held_buf;
+	unsigned int queue = zx_shared.held_queue;
+	unsigned int index = zx_shared.held_buf;
 	struct zx_desc *desc;
 
-	if (priv->held_buf < 0)
+	if (zx_shared.held_buf < 0)
 		return -EINVAL;
-	desc = priv->rx + queue * ZX_RX_DEPTH + priv->rx_cons[queue];
+	desc = zx_shared.rx + queue * ZX_RX_DEPTH + zx_shared.rx_cons[queue];
 	/*
 	 * Address is the hardware ready marker (patch 330). The RX block is
 	 * noncacheable: this aligned word store cannot flush stale neighboring
 	 * DMA fields, even when the next descriptor shares a CPU cache line.
 	 */
 	WRITE_ONCE(desc->address, cpu_to_le32(0));
-	priv->rx_cons[queue] = (priv->rx_cons[queue] + 1) & (ZX_RX_DEPTH - 1);
+	zx_shared.rx_cons[queue] = (zx_shared.rx_cons[queue] + 1) &
+				   (ZX_RX_DEPTH - 1);
 	/* Make the ready clear visible before hardware can reuse the ring slot. */
 	wmb();
 	writel(1 | (queue << 12), priv->base + ZX_IDM + ZX_RX_RELEASE);
@@ -850,7 +1029,8 @@ static int zx_release(struct zx_eth_priv *priv)
 	/* Publish the recycled BE supply slot before making it available. */
 	wmb();
 	writel(1, priv->base + ZX_IDM + ZX_BP_REFILL);
-	priv->held_buf = -1;
+	zx_shared.held_buf = -1;
+	zx_shared.held_dev = NULL;
 	return 0;
 }
 
@@ -860,15 +1040,15 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 	unsigned int scanned;
 
 	*packetp = NULL;
-	if (!priv->running || priv->fault)
+	if (!priv->running || zx_shared.fault)
 		return -ENETDOWN;
-	if (priv->held_buf >= 0)
+	if (zx_shared.held_buf >= 0)
 		return -EBUSY;
 	/* Bounded work even under a flood of malformed/foreign-port packets. */
 	for (scanned = 0; scanned < 32; scanned++) {
 		struct zx_desc *desc;
 		u32 address, word, offset;
-		unsigned int queue = priv->cursor++ % ZX_CPU_RX_QUEUES;
+		unsigned int queue = zx_shared.cursor++ % ZX_CPU_RX_QUEUES;
 		unsigned int index;
 		u16 count = zx_rx_count(priv, queue);
 		int length;
@@ -877,7 +1057,8 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 			continue;
 		if (count > ZX_RX_DEPTH)
 			return zx_fault(priv, "RX count exceeds ring capacity");
-		desc = priv->rx + queue * ZX_RX_DEPTH + priv->rx_cons[queue];
+		desc = zx_shared.rx + queue * ZX_RX_DEPTH +
+		       zx_shared.rx_cons[queue];
 		address = le32_to_cpu(READ_ONCE(desc->address));
 		/* Count can arrive before the DMA ready marker; defer this queue. */
 		if (!address)
@@ -885,24 +1066,27 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		/* Acquire length/metadata only after observing the nonzero address. */
 		rmb();
 		word = le32_to_cpu(READ_ONCE(desc->length_flags));
-		if (address < priv->dma_phys + ZX_POOL_OFFSET + ZX_PAYLOAD_OFFSET)
+		if (address < zx_shared.dma_phys + ZX_POOL_OFFSET +
+			       ZX_PAYLOAD_OFFSET)
 			return zx_fault(priv, "RX address outside owned pool");
-		offset = address - (priv->dma_phys + ZX_POOL_OFFSET + ZX_PAYLOAD_OFFSET);
+		offset = address - (zx_shared.dma_phys + ZX_POOL_OFFSET +
+				    ZX_PAYLOAD_OFFSET);
 		index = offset / ZX_PAGE_SIZE;
 		if (offset % ZX_PAGE_SIZE || index >= ZX_POOL_COUNT ||
-		    !priv->posted[index])
+		    !zx_shared.posted[index])
 			return zx_fault(priv, "RX address unknown or already delivered");
-		priv->posted[index] = false;
-		priv->held_buf = index;
-		priv->held_queue = queue;
+		zx_shared.posted[index] = false;
+		zx_shared.held_buf = index;
+		zx_shared.held_queue = queue;
 		length = word & GENMASK(13, 0);
-		priv->held_len = length;
+		zx_shared.held_len = length;
 		if ((word & (BIT(14) | BIT(15))) ||
-		    ((word >> 16) & 0x3f) != ZX_PORT ||
+		    ((word >> 16) & 0x3f) != priv->hw_port ||
 		    length < ETH_HLEN || length > ZX_FRAME_MAX) {
 			zx_release(priv);
 			continue;
 		}
+		zx_shared.held_dev = dev;
 		zx_invalidate(zx_buffer(priv, index), length);
 		/* Finish ownership transfer before exposing bytes to the network stack. */
 		rmb();
@@ -916,10 +1100,11 @@ static int zx_free_pkt(struct udevice *dev, uchar *packet, int length)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
 
-	if (!priv->running || priv->fault)
+	if (!priv->running || zx_shared.fault)
 		return -ENETDOWN;
-	if (priv->held_buf < 0 || packet != zx_buffer(priv, priv->held_buf) ||
-	    length != priv->held_len)
+	if (zx_shared.held_buf < 0 || zx_shared.held_dev != dev ||
+	    packet != zx_buffer(priv, zx_shared.held_buf) ||
+	    length != zx_shared.held_len)
 		return -EINVAL;
 	return zx_release(priv);
 }
@@ -929,22 +1114,48 @@ static void zx_stop(struct udevice *dev)
 	struct zx_eth_priv *priv = dev_get_priv(dev);
 
 	/* Enumeration must not switch clocks or disturb vendor Ethernet. */
-	if (!priv->owned || priv->gated)
+	if (!zx_shared.owned || !priv->running)
 		return;
+	if (zx_shared.fault) {
+		priv->running = false;
+		zx_shared.running_mask &= ~BIT(priv->smac_index);
+		return;
+	}
 	zx_smac_down(priv);
-	if (priv->held_buf >= 0)
+	if (zx_shared.held_buf >= 0 && zx_shared.held_dev == dev)
 		zx_release(priv);
-	if (zx_tx_wait(priv))
-		priv->fault = true;
-	zx_gate(priv);
+	if (zx_tx_wait(priv)) {
+		priv->running = false;
+		zx_fault(priv, "TX completion timeout/invalid counter");
+		return;
+	}
+	priv->running = false;
+	zx_shared.running_mask &= ~BIT(priv->smac_index);
+	if (!zx_shared.running_mask && !zx_shared.gated)
+		zx_gate(priv);
 }
 
 static int zx_probe(struct udevice *dev)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
+	ofnode node = dev_ofnode(dev);
+	ofnode phy;
+	u32 hw_port, smac_index;
 
 	priv->dev = dev;
-	priv->held_buf = -1;
+	hw_port = ofnode_read_u32_default(node, "zte,hw-port", ZX_LAN2_PORT);
+	smac_index = ofnode_read_u32_default(node, "zte,smac-index",
+					     ZX_LAN2_SMAC);
+	if (hw_port < 2 || hw_port > 4 || smac_index < 1 || smac_index > 3)
+		return -EINVAL;
+	phy = ofnode_parse_phandle(node, "phy-handle", 0);
+	if (!ofnode_valid(phy))
+		return -EINVAL;
+	priv->phy_addr = ofnode_read_u32_default(phy, "reg", -1);
+	if (priv->phy_addr < 0 || priv->phy_addr > 31)
+		return -EINVAL;
+	priv->hw_port = hw_port;
+	priv->smac_index = smac_index;
 	priv->base = dev_remap_addr_name(dev, "nppt");
 	priv->pps = dev_remap_addr_name(dev, "pps");
 	priv->top = dev_remap_addr_name(dev, "topcrm");

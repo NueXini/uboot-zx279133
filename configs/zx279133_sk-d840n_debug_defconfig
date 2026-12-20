@@ -46,7 +46,7 @@ CONFIG_SYSRESET=y
 # The psci value calls psci_sys_reset() directly; CONFIG_ARM_PSCI_FW is pulled
 # in by CONFIG_ARM_SMCCC, so the PSCI sysreset *driver* must stay off: it would
 # bind first and silently take `reset` away from the WDT0 driver.
-# Single LAN2, manual networking only; NPPT state is inherited from firmware.
+# LAN2/LAN3/LAN4, manual networking only; NPPT state is inherited from firmware.
 CONFIG_NET=y
 CONFIG_NET_LWIP=y
 CONFIG_ZX279133_ETH=y

@@ -12,6 +12,8 @@
 		serial0 = &uart0;
 		spi0 = &spifc;
 		ethernet0 = &lan2;
+		ethernet1 = &lan3;
+		ethernet2 = &lan4;
 	};
 
 	chosen {
@@ -136,9 +138,35 @@
 			      <0 0x18000000 0 0x1000000>,
 			      <0 0x10e10000 0 0x200>;
 			reg-names = "nppt", "pps", "topcrm";
+			zte,hw-port = <2>;
+			zte,smac-index = <1>;
 			phy-handle = <&lan2_phy>;
 			phy-mode = "gmii";
 			/* Inherited NPPT only; enumeration performs no network start. */
+		};
+
+		lan3: lan3@19000000 {
+			compatible = "zte,zx279133-uboot-lan2";
+			reg = <0 0x19000000 0 0x1000000>,
+			      <0 0x18000000 0 0x1000000>,
+			      <0 0x10e10000 0 0x200>;
+			reg-names = "nppt", "pps", "topcrm";
+			zte,hw-port = <3>;
+			zte,smac-index = <2>;
+			phy-handle = <&lan3_phy>;
+			phy-mode = "gmii";
+		};
+
+		lan4: lan4@19000000 {
+			compatible = "zte,zx279133-uboot-lan2";
+			reg = <0 0x19000000 0 0x1000000>,
+			      <0 0x18000000 0 0x1000000>,
+			      <0 0x10e10000 0 0x200>;
+			reg-names = "nppt", "pps", "topcrm";
+			zte,hw-port = <4>;
+			zte,smac-index = <3>;
+			phy-handle = <&lan4_phy>;
+			phy-mode = "gmii";
 		};
 
 		mdio0: mdio@14f01000 {
@@ -152,6 +180,16 @@
 			lan2_phy: ethernet-phy@b {
 				compatible = "ethernet-phy-ieee802.3-c22";
 				reg = <0xb>;
+			};
+
+			lan3_phy: ethernet-phy@c {
+				compatible = "ethernet-phy-ieee802.3-c22";
+				reg = <0xc>;
+			};
+
+			lan4_phy: ethernet-phy@d {
+				compatible = "ethernet-phy-ieee802.3-c22";
+				reg = <0xd>;
 			};
 		};
 
