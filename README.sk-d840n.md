@@ -7,13 +7,13 @@ ZX279133 SoC 与 SK-D840N 板级目标。基础提交为 `339ff442`。
 
 **当前交付是实验性的 RAM 第二阶段移植，已由 GitHub Actions 编译，尚未上板验证。**
 构建产物的尺寸、段范围与镜像头核对结果见
-[`doc/sk-d840n-p0b-build.md`](doc/sk-d840n-p0b-build.md)。
+[`docs/SK-D840N/sk-d840n-p0b-build.md`](docs/SK-D840N/sk-d840n-p0b-build.md)。
 继续由原厂 bootloader 完成 DDR 训练、PLL/电源、串口 pinmux 和 EL3 初始化；
 本阶段在原厂启动 Linux 的位置接管。已有 ZWRT DTS 和驱动不能确定首级启动头、
 DDR 训练、安全启动及 boot 分区内部布局，因此输出文件不能直接替换 flash 中的
 boot 分区。
 
-原厂串口取证结论见 [`doc/sk-d840n-p0a-capture.md`](doc/sk-d840n-p0a-capture.md)，
+原厂串口取证结论见 [`docs/SK-D840N/sk-d840n-p0a-capture.md`](docs/SK-D840N/sk-d840n-p0a-capture.md)，
 原始日志为上级目录 `docs/TTL_UBoot_Command.txt`。下面标注「已确认」的行来自该日志，
 未标注的仍是设计假设。
 
@@ -100,7 +100,7 @@ U-Boot 自身占用**；链接地址沿用不变。原厂保留的 `[0x91000000,
 ### 构建产物（实测）
 
 以 `95a3e70c` 的 CI run `47105239609` 为准，详见
-[构建记录](doc/sk-d840n-p0b-build.md)。
+[构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)。
 
 | 产物 | 字节 | SHA256（前 8 位） |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ ZX279133: PSCI v1.0 above us
   PSCI v0.2 function IDs` / `Trusted OS migration not required`，
   `CPU1: Booted secondary processor 0x0000000001 [0x410fd034]`。所以原厂 U-Boot
   是在 EL3 上真正的 PSCI 提供者（`psci_cpu_on` 可用），双核不是单核假象。
-  后果与已落地的处理（详见 [PSCI 策略](doc/sk-d840n-psci-strategy.md)）：
+  后果与已落地的处理（详见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md)）：
 
   - 提供者是原厂 U-Boot 本体，全盘没有独立的 ATF/BL31，所以把 boot 分区的原厂
     U-Boot 换掉后不能再指望有 monitor；`ARMV8_PSCI` 要等 CPU1 释放寄存器取证
@@ -176,9 +176,9 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配，本阶段不为它们
 
 ## 首次 RAM 启动
 
-第 1 步（取证）已完成，结果见 [`doc/sk-d840n-p0a-capture.md`](doc/sk-d840n-p0a-capture.md)。
+第 1 步（取证）已完成，结果见 [`docs/SK-D840N/sk-d840n-p0a-capture.md`](docs/SK-D840N/sk-d840n-p0a-capture.md)。
 完整操作步骤、观察点和记录模板见
-[P0-C 上板运行手册](doc/sk-d840n-p0c-bringup.md)；首测用
+[P0-C 上板运行手册](docs/SK-D840N/sk-d840n-p0c-bringup.md)；首测用
 `configs/zx279133_sk-d840n_debug_defconfig`（只比默认配置多禁自动启动与抬
 `LOGLEVEL` 两项，见手册第 2 节）。
 原厂 `help` 已确认提供 `bootm`、`loady`、`loadx`、`loadb`、`loads`、`tftpboot`、
@@ -310,7 +310,7 @@ SPI-NAND 型号、page/OOB 和 ECC 交给 NAND core 识别，不把某批次 geo
 ### 在原厂 U-Boot 下刷入 ZWRT
 
 原厂 `zxboot` 里刷 ZWRT 的完整流程见
-[`doc/sk-d840n-zwrt-flash.md`](doc/sk-d840n-zwrt-flash.md)：`tftpboot` 把
+[`docs/SK-D840N/sk-d840n-zwrt-flash.md`](docs/SK-D840N/sk-d840n-zwrt-flash.md)：`tftpboot` 把
 `initramfs.itb` 引到 `0x88000000`，再在内存版里 `sysupgrade -n` 写 `kernel1` +
 196 MiB 拼接 UBI。该流程不改原厂 env、不写 `boot` 分区；原厂 U-Boot 在
 `kernel0` 区间变成 UBI（`UBI#`）后自动跳过并启动 `kernel1`。本树自研 U-Boot
@@ -330,4 +330,4 @@ SPI-NAND 型号、page/OOB 和 ECC 交给 NAND core 识别，不把某批次 geo
 静态检查不能证明编译成功、厂商交接 ABI、原厂地址空闲、SFC FIFO 时序或网络恢复。
 应先验证 RAM 入口与现有 ZWRT 的只读启动，再开展网口和持久启动布局移植。
 
-刷写侧的落地记录见 [`doc/sk-d840n-zwrt-flash.md`](doc/sk-d840n-zwrt-flash.md)。
+刷写侧的落地记录见 [`docs/SK-D840N/sk-d840n-zwrt-flash.md`](docs/SK-D840N/sk-d840n-zwrt-flash.md)。

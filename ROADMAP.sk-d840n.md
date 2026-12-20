@@ -12,9 +12,9 @@
 
 | 阶段 | 状态 | 备注 |
 | --- | --- | --- |
-| P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](doc/sk-d840n-p0a-capture.md) |
-| P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](doc/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
-| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常，详见 [首轮实测](docs/p0c-run1.md)；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](doc/sk-d840n-psci-strategy.md) |
+| P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](docs/SK-D840N/sk-d840n-p0a-capture.md) |
+| P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
+| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md) |
 | P0-D 只读启动 ZWRT | 未开始 | 槽头布局已确认；待 P0-C 的 RAM 入口。现机两槽均为原厂镜像，`zxboot` 只能验证读取与校验路径，「进 ZWRT」要等 P2 写入。PSCI 侧不再阻塞：run 4 实测 EL1 + `PSCI v1.0 above us`，`zxboot` 后 Linux 应仍双核，这是第一个观察点 |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 未开始 | 已确认原厂命令集无 `dhcp`，仅 `bootp`/`tftpboot` |
@@ -65,7 +65,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 - 使用本树镜像工具列出的 FIT 配置、load/entry、内核类型、压缩方式和哈希信息。
 
 **状态：静态部分已关闭。** 首组产物取自 `95a3e70c` 的 CI run `47105239609`：快照与命令、
-产物尺寸与哈希、ELF 段与入口、FIT 结构均记在 [构建记录](doc/sk-d840n-p0b-build.md)。要点：`u-boot.bin` 435,240 B
+产物尺寸与哈希、ELF 段与入口、FIT 结构均记在 [构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)。要点：`u-boot.bin` 435,240 B
 （425.0 KiB，占 1408 KiB flat-slot 预算 30.2%），入口 `0x86000000`，尾部附加控制 DTB
 7,512 B，RAM FIT 443,792 B；Image 头的 `text_offset`/`flags` 使 `booti_setup()` 反算出的
 落点仍是 `0x86000000`，与 FIT `load`/`entry` 一致。
@@ -85,7 +85,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 ## P0-C：验证 RAM 控制台与交接
 
-沿用适配说明中的 RAM 首测步骤与 [上板运行手册](doc/sk-d840n-p0c-bringup.md)
+沿用适配说明中的 RAM 首测步骤与 [上板运行手册](docs/SK-D840N/sk-d840n-p0c-bringup.md)
 （下载地址、观察点、异常特征、记录模板都在那里），本节只保留验收顺序。
 第一次启动用 `configs/zx279133_sk-d840n_debug_defconfig`：`bootdelay=-1` 不会自动
 执行 `bootcmd`，数据路径不会被 NAND 访问污染；`LOGLEVEL=6` 才能看到 `reset` 的
@@ -192,7 +192,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 先明确用户最终需要哪一种交付：临时 RAM 救援、开机自动进入第二阶段，还是完整替换原厂引导程序。三者所需证据和工作量不同。
 
 原厂 `zxboot` + ZWRT 布局上的刷入流程已有单台实测记录，整理在
-[刷写手册](doc/sk-d840n-zwrt-flash.md)；它不涉及本树自研 U-Boot 的写入接口，
+[刷写手册](docs/SK-D840N/sk-d840n-zwrt-flash.md)；它不涉及本树自研 U-Boot 的写入接口，
 本节标准针对后者。
 
 优先探索原厂已经支持的可配置启动入口，验证能否自动加载第二阶段。若要持久保存第二阶段镜像，需要先确认其存储位置、坏块语义、厂商槽选择元数据以及失败时如何返回原厂或独立恢复入口。
@@ -229,7 +229,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 ## 下一轮最值得做的事
 
-已收尾：**定 PSCI 策略**（见 [PSCI 策略](doc/sk-d840n-psci-strategy.md)）。
+已收尾：**定 PSCI 策略**（见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md)）。
 结论是 PSCI 提供者就是原厂 U-Boot 自身（原厂启动横幅里印的是 `el=3`，即它就在
 EL3），不是独立固件；全盘无 ATF/BL31，`SLAVECPU` 分支就在 boot 分区的 U-Boot 里。
 **run 4（2026-12-04）已实测定案**：我们自己被原厂当 kernel 跳到 `EL1`，
@@ -243,7 +243,7 @@ P2/P3 把原厂 U-Boot 换掉后提供者即消失（那时我们由 preloader �
 剩三件，按顺序：
 
 1. run 4 收尾（P0-C）：EL 已测，还剩 `reset` 路径取证（`setenv log_level 7` + `reset`）
-   与十轮冷启动循环；按 [上板清单](doc/sk-d840n-run4-checklist.md) 用
+   与十轮冷启动循环；按 [上板清单](docs/SK-D840N/sk-d840n-run4-checklist.md) 用
    `configs/zx279133_sk-d840n_debug_defconfig`（禁自动启动、`LOGLEVEL=6`）。
    `reset` 应打印路由信息、约 1–2 s 后掉电重启；若打印
    `watchdog never became ready` 则是 LSP1 `0x34` 的 gate 位号/极性不符，
