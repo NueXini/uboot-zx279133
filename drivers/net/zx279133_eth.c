@@ -1240,6 +1240,12 @@ static int zx_send(struct udevice *dev, void *packet, int length)
 		zx_fault(priv, "TX completion timeout/invalid counter");
 		return ret;
 	}
+	{
+		static unsigned int txs;
+
+		if (txs++ < 8)
+			printf("TX ok len=%d port=%u\n", size, priv->hw_port);
+	}
 	return 0;
 }
 
@@ -1321,6 +1327,12 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		if ((word & (BIT(14) | BIT(15))) ||
 		    ((word >> 16) & 0x3f) != priv->hw_port ||
 		    length < ETH_HLEN || length > ZX_FRAME_MAX) {
+			static unsigned int drops;
+
+			if (drops++ < 16)
+				printf("RX drop len=%d word=0x%08x port=%u want=%u\n",
+				       length, word, (word >> 16) & 0x3f,
+				       priv->hw_port);
 			zx_release(priv);
 			continue;
 		}
@@ -1328,6 +1340,13 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		zx_invalidate(zx_buffer(priv, index), length);
 		/* Finish ownership transfer before exposing bytes to the network stack. */
 		rmb();
+		{
+			static unsigned int oks;
+
+			if (oks++ < 8)
+				printf("RX ok len=%d port=%u q=%u\n", length,
+				       (word >> 16) & 0x3f, queue);
+		}
 		*packetp = zx_buffer(priv, index);
 		return length;
 	}
