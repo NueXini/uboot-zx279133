@@ -695,6 +695,40 @@ static int zx_tables_prepare(struct zx_eth_priv *priv)
 	return 0;
 }
 
+static void zx_dump_inherited(struct zx_eth_priv *priv)
+{
+	static const u32 spa_addrs[] = { 0, 1, 10, 13, 17, 18, 19 };
+	u32 data[4], value;
+	unsigned int i, p;
+	int ret;
+
+	for (p = 0; p <= 2; p++) {
+		for (i = 0; i < ARRAY_SIZE(spa_addrs); i++) {
+			ret = zx_spa_read(priv, p, spa_addrs[i], &value);
+			if (!ret)
+				printf("INH SPA(%u,%u)=0x%08x\n", p,
+				       spa_addrs[i], value);
+		}
+	}
+	for (p = 1; p <= 2; p++) {
+		ret = zx_smmu_read(priv, ZX_MF_BLOCK + p, data);
+		if (!ret)
+			printf("INH MF(%u)=%08x %08x %08x %08x\n", p,
+			       data[0], data[1], data[2], data[3]);
+		ret = zx_smmu_read(priv, ZX_PORT_TYPE_BLOCK + p, data);
+		if (!ret)
+			printf("INH SDT6(%u)=%08x %08x %08x %08x\n", p,
+			       data[0], data[1], data[2], data[3]);
+		ret = zx_smmu_read(priv, ZX_PRO_BLOCK + p * 16, data);
+		if (!ret)
+			printf("INH PRO(%u)=%08x %08x %08x %08x\n", p,
+			       data[0], data[1], data[2], data[3]);
+	}
+	ret = zx_spa_read(priv, 0x40, 0, &value);
+	if (!ret)
+		printf("INH SPA(64,0)=0x%08x\n", value);
+}
+
 static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
 {
 	u32 attr19 = 0x148c0000;
@@ -753,6 +787,7 @@ static int zx_bringup_routes(struct zx_eth_priv *priv)
 
 	for (i = 1; i <= 3; i++)
 		zx_smac_down_idx(priv, i);
+	zx_dump_inherited(priv);
 	ret = zx_tables_prepare(priv);
 	if (ret) {
 		dev_err(priv->dev, "failed to prepare PPU port/VID tables\n");
