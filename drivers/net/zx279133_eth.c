@@ -16,7 +16,8 @@
  * init, PPU/SE/TM routing and microcode initialized for direct Ethernet.
  * Vendor np_init 1 also leaves all four SMACs enabled and IDM active with
  * pending RX credits; takeover stops SMAC/XMAC, drains those credits through
- * IDM_RX_RELEASE, then reprograms the LAN2..4 routes and IDM itself. The two
+ * IDM_RX_RELEASE, then reprograms the LAN2..4 routes, the CPU-port/VID tables
+ * and IDM itself. The two
  * pieces vendor U-Boot leaves to Linux are initialized here on first start:
  * the BMU backing tables and the SE hash table, in two LMB-reserved 16 MiB
  * windows of vendor RAM. Reject incompatible handoffs rather than inventing
@@ -85,6 +86,9 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_MF_BLOCK		17106
 #define ZX_PRO_BLOCK		21266
 #define ZX_PORT_TYPE_BLOCK	23026
+#define ZX_VLAN_BLOCK		12288
+#define ZX_LAN_TRANSPORT_VID_MIN 59
+#define ZX_LAN_TRANSPORT_VID_MAX 62
 #define ZX_RX_QUEUES		24
 #define ZX_CPU_RX_QUEUES		16
 #define ZX_RX_DEPTH		2048
@@ -629,9 +633,6 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 
 static int zx_check_handoff(struct zx_eth_priv *priv)
 {
-	u32 value, data[4];
-	int ret;
-
 	if ((readl(priv->top + ZX_PON_GATE) & ZX_REQUIRED_CLOCKS) !=
 	    ZX_REQUIRED_CLOCKS ||
 	    (readl(priv->base + ZX_NP_READY) & ZX_NP_READY_MASK) !=
@@ -639,36 +640,59 @@ static int zx_check_handoff(struct zx_eth_priv *priv)
 		dev_err(priv->dev, "NPPT/clocks not initialized by firmware\n");
 		return -EOPNOTSUPP;
 	}
-	/*
-	 * Vendor np_init 1 initializes all SMACs and IDM itself. We quiesce that
-	 * state in zx_takeover_shared() and reprogram LAN2..4 routes and IDM
-	 * below; only inherited tables we do not rewrite are checked here.
-	 */
+	return 0;
+}
+
+/*
+ * Vendor np_init 1 leaves the PPU tables in its own runtime state, not the
+ * direct-LAN one. The Linux driver writes these entries itself in
+ * np_prepare()/bring-up (mf_port_ppuinit(), vlan_runtime_prepare() and the
+ * CPU-port start-PC write), so program them here instead of requiring them
+ * from firmware.
+ */
+static int zx_tables_prepare(struct zx_eth_priv *priv)
+{
+	static const u32 vlan_entry[4] = {
+		0xffc00000, 0x0000ffff, 0xffffffff, 0x00003fff,
+	};
+	u32 value, data[4];
+	unsigned int vid;
+	int ret;
+
+	/* CPU port memory 0: Tbl Vld + start PC 561 (0x463). */
 	ret = zx_spa_read(priv, 0, 0, &value);
 	if (ret)
 		return ret;
-	if ((value & GENMASK(23, 0)) != 0x463)
-		goto route;
+	value = (value & ~GENMASK(23, 0)) | 0x463;
+	ret = zx_spa_write(priv, 0, 0, value);
+	if (ret)
+		return ret;
+	/* CPU-originated IDM frames enter the PPU through logical port 15. */
 	ret = zx_spa_read(priv, 15, 19, &value);
 	if (ret)
 		return ret;
-	if (!(value & BIT(18)))
-		goto route;
+	value |= BIT(18);
+	ret = zx_spa_write(priv, 15, 19, value);
+	if (ret)
+		return ret;
 	ret = zx_smmu_read(priv, ZX_MF_BLOCK + 15, data);
 	if (ret)
 		return ret;
-	if (!(data[3] & BIT(18)))
-		goto route;
-	ret = zx_smmu_read(priv, 12288, data); /* VID 0 */
+	data[3] = value;
+	ret = zx_smmu_write(priv, ZX_MF_BLOCK + 15, data);
 	if (ret)
 		return ret;
-	if (data[0] != 0xffc00000 || data[1] != 0xffff ||
-	    data[2] != 0xffffffff || data[3] != 0x3fff)
-		goto route;
+	/* VID 0 and the LAN transport VIDs, as in vlan_runtime_prepare(). */
+	ret = zx_smmu_write(priv, ZX_VLAN_BLOCK, vlan_entry);
+	if (ret)
+		return ret;
+	for (vid = ZX_LAN_TRANSPORT_VID_MIN; vid <= ZX_LAN_TRANSPORT_VID_MAX;
+	     vid++) {
+		ret = zx_smmu_write(priv, ZX_VLAN_BLOCK + vid, vlan_entry);
+		if (ret)
+			return ret;
+	}
 	return 0;
-route:
-	dev_err(priv->dev, "inherited PPU direct-LAN route is incompatible\n");
-	return -EOPNOTSUPP;
 }
 
 static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
@@ -729,6 +753,11 @@ static int zx_bringup_routes(struct zx_eth_priv *priv)
 
 	for (i = 1; i <= 3; i++)
 		zx_smac_down_idx(priv, i);
+	ret = zx_tables_prepare(priv);
+	if (ret) {
+		dev_err(priv->dev, "failed to prepare PPU port/VID tables\n");
+		return ret;
+	}
 	ret = zx_spa_write(priv, 0, 10, 0x01f4000c);
 	if (ret)
 		return ret;
