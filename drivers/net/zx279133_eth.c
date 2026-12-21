@@ -111,7 +111,12 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_SIPC_RX_SPA_VALUE	3
 #define ZX_SIPC_SCH_MODE_SW	BIT(2)
 #define ZX_SIPC_RX_GAP		0x4010
-#define ZX_SIPC_RX_GAP_VALUE	0x1042
+#define ZX_PPU_CLUSTER_PC	0x90d00
+#define ZX_PPU_CLUSTER_RDY	0x90d04
+#define ZX_PPU_CLUSTER_RDATA	0x90d58
+#define ZX_PPU_CLUSTER_ME_TABLE	0x90350
+#define ZX_PPU_CLUSTER_PKT_TYPE	0x9045c
+#define ZX_PPU_AGCLK_CFG	0x1c
 #define ZX_FREE_SIZE		0xc8000
 #define ZX_POOL_COUNT		64
 #define ZX_PAGE_SIZE		4096
@@ -638,14 +643,16 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 	zx_update(priv->base + ZX_XMAC1_BASE + ZX_XMAC_RX_CTRL, BIT(0), 0);
 	readl(priv->base + ZX_XMAC0_BASE + ZX_XMAC_RX_CTRL);
 	readl(priv->base + ZX_XMAC1_BASE + ZX_XMAC_RX_CTRL);
-	/* Match Linux np_prepare()/np_reset_prepare() runtime SIPC state. */
+	/* Match Linux np_prepare()/np_reset_prepare() runtime SIPC state.
+	 * SIPC_RX_GAP keeps its inherited value: Linux writes 0x1042 only while
+	 * the block is in reset and restores the saved word afterwards.
+	 */
 	printf("SIPC before: cfg=0x%08x gap=0x%08x\n",
 	       readl(priv->base + ZX_SIPC_CFG),
 	       readl(priv->base + ZX_SIPC_RX_GAP));
 	zx_update(priv->base + ZX_SIPC_CFG,
 		  ZX_SIPC_RX_SPA_MASK | ZX_SIPC_SCH_MODE_SW,
 		  ZX_SIPC_RX_SPA_VALUE);
-	writel(ZX_SIPC_RX_GAP_VALUE, priv->base + ZX_SIPC_RX_GAP);
 	printf("SIPC after: cfg=0x%08x gap=0x%08x\n",
 	       readl(priv->base + ZX_SIPC_CFG),
 	       readl(priv->base + ZX_SIPC_RX_GAP));
@@ -657,6 +664,49 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 		return -EBUSY;
 	}
 	return 0;
+}
+
+/*
+ * Read a PPU instruction block through the cluster debug window. Linux
+ * zx279133_ppu_instruction_read() uses BIT(12) in PPU_CLUSTER_PC to select
+ * the read command; the result lands in the 0x90d58 window. Comparing the
+ * words at PC 16/560/596 with mcode_intel.bin (v0x10001.0x1) tells us whether
+ * the vendor np_init loaded the same PPU image the Linux tables target.
+ */
+static void zx_ppu_inst_dump(struct zx_eth_priv *priv, u32 pc)
+{
+	void __iomem *c = priv->pps + ZX_PPU_CLUSTER_PC;
+	u32 value, i;
+	u64 w[2];
+
+	if (readl_poll_sleep_timeout(priv->pps + ZX_PPU_CLUSTER_RDY, value,
+				     value & BIT(0), 1, 1000))
+		return;
+	writel((readl(c) & ~GENMASK(12, 0)) | BIT(12) | (pc >> 2), c);
+	if (readl_poll_sleep_timeout(c, value, value & BIT(0), 1, 1000))
+		return;
+	for (i = 0; i < 2; i++)
+		w[i] = ((u64)(readl(priv->pps + ZX_PPU_CLUSTER_RDATA +
+				     8 * i + 4) & GENMASK(26, 0)) << 32) |
+		       readl(priv->pps + ZX_PPU_CLUSTER_RDATA + 8 * i);
+	printf("PPU pc=%u: %016llx %016llx\n", pc,
+	       (unsigned long long)w[0], (unsigned long long)w[1]);
+}
+
+static void zx_ppu_probe(struct zx_eth_priv *priv)
+{
+	unsigned int i;
+
+	printf("PPU agclk=0x%08x me=", readl(priv->pps + ZX_PPU_AGCLK_CFG));
+	for (i = 0; i < 4; i++)
+		printf("%08x", readl(priv->pps + ZX_PPU_CLUSTER_ME_TABLE +
+					4 * i));
+	printf(" pkt_type=0x%08x\n",
+	       readl(priv->pps + ZX_PPU_CLUSTER_PKT_TYPE));
+	zx_ppu_inst_dump(priv, 16);
+	zx_ppu_inst_dump(priv, 560);
+	zx_ppu_inst_dump(priv, 596);
+	zx_ppu_inst_dump(priv, 6804);
 }
 
 static int zx_check_handoff(struct zx_eth_priv *priv)
@@ -1224,6 +1274,7 @@ static int zx_start(struct udevice *dev)
 		ret = zx_takeover_shared(priv);
 		if (ret)
 			return ret;
+		zx_ppu_probe(priv);
 		ret = zx_init_backing(priv);
 		if (ret)
 			return ret;
