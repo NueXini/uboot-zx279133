@@ -958,11 +958,23 @@ static void zx_route_set_direct(struct zx_eth_priv *priv)
 static int zx_bringup_routes(struct zx_eth_priv *priv)
 {
 	static const u32 pkt_type[] = { 0, 1, 128, 129 };
+	bool linux_ppu = env_get("zx_linux_ppu") != NULL;
 	unsigned int i, port;
 	int ret;
 
 	for (i = 1; i <= 3; i++)
 		zx_smac_down_idx(priv, i);
+	/*
+	 * Vendor np_init 1 loads its own PPU microcode and working port
+	 * tables (its own ping receives frames), while the Linux tables and
+	 * start PCs 0x463/0x459 only match mcode_intel.bin. Keep the vendor
+	 * tables by default; setenv zx_linux_ppu 1 selects the old Linux
+	 * table/route writes for the mcode-loading experiment.
+	 */
+	if (!linux_ppu) {
+		printf("PPU: keeping vendor np_init tables/microcode\n");
+		return 0;
+	}
 	ret = zx_tables_prepare(priv);
 	if (ret) {
 		dev_err(priv->dev, "failed to prepare PPU port/VID tables\n");
