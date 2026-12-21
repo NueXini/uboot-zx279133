@@ -109,6 +109,7 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_SIPC_CFG		0x4000
 #define ZX_SIPC_RX_SPA_MASK	GENMASK(2, 0)
 #define ZX_SIPC_RX_SPA_VALUE	3
+#define ZX_SIPC_SCH_MODE_SW	BIT(2)
 #define ZX_SIPC_RX_GAP		0x4010
 #define ZX_SIPC_RX_GAP_VALUE	0x1042
 #define ZX_FREE_SIZE		0xc8000
@@ -638,9 +639,16 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 	readl(priv->base + ZX_XMAC0_BASE + ZX_XMAC_RX_CTRL);
 	readl(priv->base + ZX_XMAC1_BASE + ZX_XMAC_RX_CTRL);
 	/* Match Linux np_prepare()/np_reset_prepare() runtime SIPC state. */
-	zx_update(priv->base + ZX_SIPC_CFG, ZX_SIPC_RX_SPA_MASK,
+	printf("SIPC before: cfg=0x%08x gap=0x%08x\n",
+	       readl(priv->base + ZX_SIPC_CFG),
+	       readl(priv->base + ZX_SIPC_RX_GAP));
+	zx_update(priv->base + ZX_SIPC_CFG,
+		  ZX_SIPC_RX_SPA_MASK | ZX_SIPC_SCH_MODE_SW,
 		  ZX_SIPC_RX_SPA_VALUE);
 	writel(ZX_SIPC_RX_GAP_VALUE, priv->base + ZX_SIPC_RX_GAP);
+	printf("SIPC after: cfg=0x%08x gap=0x%08x\n",
+	       readl(priv->base + ZX_SIPC_CFG),
+	       readl(priv->base + ZX_SIPC_RX_GAP));
 	/* Let in-flight RX DMA settle, then return vendor-completed credits. */
 	mb();
 	mdelay(1);
@@ -1043,9 +1051,9 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	writel(50000, idm + 0x38);
 	writel(128, idm + 0x10);
 	writel(0, idm + 0x124);
-	/* Undo vendor np_init IDM bits not part of Linux idm_tx_configure(). */
-	zx_update(idm + 0x2c8, GENMASK(29, 25), 0);
-	writel(0, idm + 0xbc);
+	/* Keep the vendor np_init IDM bits Linux never touches (0xbc, 0x2c8). */
+	printf("IDM pre: 0x2c8=0x%08x 0xbc=0x%08x\n",
+	       readl(idm + 0x2c8), readl(idm + 0xbc));
 	writel(0x3d00, idm + 0x10c);
 	writel(0x3d00, idm + 0x110);
 	writel(0x3d00, idm + 0x40c);
@@ -1075,6 +1083,9 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	/* Publish the complete BE supply ring before its initial credit count. */
 	wmb();
 	writel(ZX_POOL_COUNT, idm + ZX_BP_REFILL);
+	printf("IDM post: ctl=0x%08x int=0x%08x mask=0x%08x local=0x%08x bp=0x%08x\n",
+	       readl(idm), readl(idm + 0x40), readl(idm + 0x44),
+	       readl(idm + 0x50), readl(idm + ZX_BP_REFILL));
 }
 
 static int zx_write_hwaddr(struct udevice *dev)
@@ -1374,6 +1385,12 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		return -ENETDOWN;
 	if (zx_shared.held_buf >= 0)
 		return -EBUSY;
+	{
+		static unsigned int polls;
+
+		if (polls++ < 2)
+			printf("RX poll %u\n", polls);
+	}
 	/* Bounded work even under a flood of malformed/foreign-port packets. */
 	for (scanned = 0; scanned < 32; scanned++) {
 		struct zx_desc *desc;
