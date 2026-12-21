@@ -412,6 +412,26 @@ static const u32 zx_lan_pro[16][4] = {
 	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
 };
 
+/* Exact WAN/CPU PRO image from patch 340 (zx279133_wan_proto_table). */
+static const u32 zx_wan_pro[16][4] = {
+	{ 0x7c3c7c3c, 0x30307c3c, 0x70303030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307434 },
+	{ 0x74347030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70303030, 0x30303030 },
+	{ 0x30307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x78387838, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x30307030 },
+	{ 0x2c2c7030, 0x2c2c6022, 0x70302c2c, 0x6c2c6c2c },
+	{ 0x70307030, 0x70307030, 0x70306030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x6c2c6c2c, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+};
+
 static bool zx_vendor_ram(u32 address, u64 size)
 {
 	/* Low 128 MiB belongs to this U-Boot/HTTP; EL3 starts at 0x9ff70000. */
@@ -695,38 +715,71 @@ static int zx_tables_prepare(struct zx_eth_priv *priv)
 	return 0;
 }
 
-static void zx_dump_inherited(struct zx_eth_priv *priv)
+static int zx_port_pro_write(struct zx_eth_priv *priv, unsigned int mem,
+			     const u32 table[16][4])
 {
-	static const u32 spa_addrs[] = { 0, 1, 10, 13, 17, 18, 19 };
-	u32 data[4], value;
-	unsigned int i, p;
+	int i, ret;
+
+	for (i = 0; i < 16; i++) {
+		ret = zx_smmu_write(priv, ZX_PRO_BLOCK + mem * 16 + i, table[i]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/*
+ * CPU port (PPU memory 0) and companion memory 14, as Linux
+ * direct_port_bringup(eth, 0) + direct_port_mode_write(eth, 0, true):
+ * WAN protocol table, attr 19 with iswanport, MF/SDT6 entries and the
+ * companion SPA start-PC 0x00c00459 (PC 6848 stamps port 0 then jumps to
+ * PC 561). Inherited np_init leaves these zeroed, so frames routed to the
+ * CPU are dropped.
+ */
+static int zx_cpu_port_init(struct zx_eth_priv *priv)
+{
+	static const u32 mf_entry[4] = {
+		0, 0x0e014400, 0x000001f1, 0x148e0000,
+	};
+	static const u32 sdt6_entry[4] = { 0x00000040, 0, 0, 0 };
+	static const struct { u8 word; u32 val; } cpu_cfg[] = {
+		{ 1, 0x0000088f }, { 10, 0x01f4000c }, { 13, 0x00008008 },
+		{ 17, 0x0e014400 }, { 18, 0x000001f1 }, { 19, 0x148e0000 },
+	};
+	static const struct { u8 word; u32 val; } comp_cfg[] = {
+		{ 0, 0x00c00459 }, { 1, 0x0000088e }, { 10, 0x01f4000c },
+		{ 13, 0x00008008 }, { 17, 0x0e014400 }, { 18, 0x000001f1 },
+		{ 19, 0x148e0000 },
+	};
+	unsigned int i;
 	int ret;
 
-	for (p = 0; p <= 2; p++) {
-		for (i = 0; i < ARRAY_SIZE(spa_addrs); i++) {
-			ret = zx_spa_read(priv, p, spa_addrs[i], &value);
-			if (!ret)
-				printf("INH SPA(%u,%u)=0x%08x\n", p,
-				       spa_addrs[i], value);
-		}
+	for (i = 0; i < ARRAY_SIZE(cpu_cfg); i++) {
+		ret = zx_spa_write(priv, 0, cpu_cfg[i].word, cpu_cfg[i].val);
+		if (ret)
+			return ret;
 	}
-	for (p = 1; p <= 2; p++) {
-		ret = zx_smmu_read(priv, ZX_MF_BLOCK + p, data);
-		if (!ret)
-			printf("INH MF(%u)=%08x %08x %08x %08x\n", p,
-			       data[0], data[1], data[2], data[3]);
-		ret = zx_smmu_read(priv, ZX_PORT_TYPE_BLOCK + p, data);
-		if (!ret)
-			printf("INH SDT6(%u)=%08x %08x %08x %08x\n", p,
-			       data[0], data[1], data[2], data[3]);
-		ret = zx_smmu_read(priv, ZX_PRO_BLOCK + p * 16, data);
-		if (!ret)
-			printf("INH PRO(%u)=%08x %08x %08x %08x\n", p,
-			       data[0], data[1], data[2], data[3]);
+	ret = zx_port_pro_write(priv, 0, zx_wan_pro);
+	if (ret)
+		return ret;
+	ret = zx_smmu_write(priv, ZX_MF_BLOCK + 0, mf_entry);
+	if (ret)
+		return ret;
+	ret = zx_smmu_write(priv, ZX_PORT_TYPE_BLOCK + 0, sdt6_entry);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(comp_cfg); i++) {
+		ret = zx_spa_write(priv, 14, comp_cfg[i].word, comp_cfg[i].val);
+		if (ret)
+			return ret;
 	}
-	ret = zx_spa_read(priv, 0x40, 0, &value);
-	if (!ret)
-		printf("INH SPA(64,0)=0x%08x\n", value);
+	ret = zx_port_pro_write(priv, 14, zx_wan_pro);
+	if (ret)
+		return ret;
+	ret = zx_smmu_write(priv, ZX_MF_BLOCK + 14, mf_entry);
+	if (ret)
+		return ret;
+	return zx_smmu_write(priv, ZX_PORT_TYPE_BLOCK + 14, sdt6_entry);
 }
 
 static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
@@ -735,7 +788,7 @@ static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
 	u32 mf_entry[4] = { 0, 0x0e014400, 0x000001f1, attr19 };
 	u32 sdt6_entry[4] = { 0x00000040, 0, 0, BIT(31) };
 	u32 value;
-	int i, ret;
+	int ret;
 
 	ret = zx_spa_read(priv, 0, 0, &value);
 	if (ret)
@@ -767,12 +820,9 @@ static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
 	ret = zx_spa_write(priv, hw_port, 19, attr19);
 	if (ret)
 		return ret;
-	for (i = 0; i < ARRAY_SIZE(zx_lan_pro); i++) {
-		ret = zx_smmu_write(priv, ZX_PRO_BLOCK + hw_port * 16 + i,
-				    zx_lan_pro[i]);
-		if (ret)
-			return ret;
-	}
+	ret = zx_port_pro_write(priv, hw_port, zx_lan_pro);
+	if (ret)
+		return ret;
 	ret = zx_smmu_write(priv, ZX_MF_BLOCK + hw_port, mf_entry);
 	if (ret)
 		return ret;
@@ -787,15 +837,16 @@ static int zx_bringup_routes(struct zx_eth_priv *priv)
 
 	for (i = 1; i <= 3; i++)
 		zx_smac_down_idx(priv, i);
-	zx_dump_inherited(priv);
 	ret = zx_tables_prepare(priv);
 	if (ret) {
 		dev_err(priv->dev, "failed to prepare PPU port/VID tables\n");
 		return ret;
 	}
-	ret = zx_spa_write(priv, 0, 10, 0x01f4000c);
-	if (ret)
+	ret = zx_cpu_port_init(priv);
+	if (ret) {
+		dev_err(priv->dev, "failed to program CPU-port PPU tables\n");
 		return ret;
+	}
 	for (port = 2; port <= 4; port++) {
 		ret = zx_port_route_init(priv, port);
 		if (ret) {
