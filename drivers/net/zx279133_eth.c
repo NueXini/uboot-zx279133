@@ -23,7 +23,9 @@
  * windows of vendor RAM. Reject incompatible handoffs rather than inventing
  * a PPU program or borrowing unknown firmware RX buffers. Structural checks
  * below cannot authenticate the inherited microcode or prove its entire
- * table image.
+ * table image. Linux also programs the CPU133 IDM CCI syscon and the direct
+ * multi-port route gates before opening the packet path; both are applied
+ * here on first start, and the CCI words are restored when IDM ACLK is gated.
  *
  * DMA is allocated at start from the U-Boot malloc heap, inside the
  * U-Boot LMB reservation and outside kernel preparation/HTTP upload RAM.
@@ -117,6 +119,14 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_PPU_CLUSTER_ME_TABLE	0x90350
 #define ZX_PPU_CLUSTER_PKT_TYPE	0x9045c
 #define ZX_PPU_AGCLK_CFG	0x1c
+/* Linux zx279133_route_set() offsets from the NPPT base (patches 320/340). */
+#define ZX_ROUTE_CLK		0x019c
+#define ZX_ROUTE_CTRL		0x2438
+#define ZX_ROUTE_CLK_EN		BIT(0)
+#define ZX_ROUTE_XMAC1		BIT(2) /* sdet_pon_select in direct multi-port mode */
+#define ZX_PON_ROUTE_ON		1
+/* Linux zx279133_idm_cci_enable(): CPU133-only IDM CCI syscon (320/330). */
+#define ZX_IDM_CCI_VALUE	0x00200020
 #define ZX_FREE_SIZE		0xc8000
 #define ZX_POOL_COUNT		64
 #define ZX_PAGE_SIZE		4096
@@ -210,6 +220,8 @@ struct zx_eth_shared {
 	bool gated;
 	bool tx_pending;
 	bool rx_uncached;
+	bool cci_enabled;
+	u32 cci_saved[2];
 	int held_buf;
 	int held_queue;
 	int held_len;
@@ -224,6 +236,8 @@ struct zx_eth_priv {
 	void __iomem *base;
 	void __iomem *pps;
 	void __iomem *top;
+	void __iomem *idm_cci;
+	void __iomem *pon_route;
 	unsigned int hw_port;
 	unsigned int smac_index;
 	int phy_addr;
@@ -268,6 +282,37 @@ static void zx_smac_down(struct zx_eth_priv *priv)
 	zx_smac_down_idx(priv, priv->smac_index);
 }
 
+/*
+ * Linux zx279133_idm_cci_enable() runs first in hardware_prepare(): the
+ * CPU133-only IDM CCI syscon (0x10e00078/0x10e0007c) must hold 0x00200020
+ * before any IDM traffic. Only ZX279132 skips it; zx279133 does not, so the
+ * inherited np_init value cannot be assumed. Saved words are restored when
+ * IDM ACLK is gated again.
+ */
+static void zx_idm_cci_enable(struct zx_eth_priv *priv)
+{
+	if (zx_shared.cci_enabled)
+		return;
+	zx_shared.cci_saved[0] = readl(priv->idm_cci);
+	zx_shared.cci_saved[1] = readl(priv->idm_cci + 4);
+	printf("IDM CCI before: 0x%08x 0x%08x\n",
+	       zx_shared.cci_saved[0], zx_shared.cci_saved[1]);
+	writel(ZX_IDM_CCI_VALUE, priv->idm_cci);
+	writel(ZX_IDM_CCI_VALUE, priv->idm_cci + 4);
+	zx_shared.cci_enabled = true;
+	printf("IDM CCI after: 0x%08x 0x%08x\n",
+	       readl(priv->idm_cci), readl(priv->idm_cci + 4));
+}
+
+static void zx_idm_cci_restore(struct zx_eth_priv *priv)
+{
+	if (!zx_shared.cci_enabled)
+		return;
+	writel(zx_shared.cci_saved[0], priv->idm_cci);
+	writel(zx_shared.cci_saved[1], priv->idm_cci + 4);
+	zx_shared.cci_enabled = false;
+}
+
 static void zx_gate(struct zx_eth_priv *priv)
 {
 	/* The backing store remains reserved even if an AXI transfer was in flight. */
@@ -277,6 +322,7 @@ static void zx_gate(struct zx_eth_priv *priv)
 	/* Complete the gate write before any subsequent CPU ownership change. */
 	mb();
 	zx_shared.gated = true;
+	zx_idm_cci_restore(priv);
 }
 
 static int zx_fault(struct zx_eth_priv *priv, const char *reason)
@@ -887,6 +933,28 @@ static int zx_port_route_init(struct zx_eth_priv *priv, unsigned int hw_port)
 	return zx_smmu_write(priv, ZX_PORT_TYPE_BLOCK + hw_port, sdt6_entry);
 }
 
+/*
+ * Linux zx279133_route_set() for multi_port_mode (the SK-D840N DTS carries
+ * zte,direct-multi-port plus a ge-ports child): greg_sdet_share_clk_cfg
+ * BIT(0) = 0, pon_glb + 0x80 = 1, sdet_pon_select BIT(2) = 1. Linux applies it
+ * after np_prepare()/vlan_runtime_prepare() and ignores `enabled` in this
+ * mode, so there is nothing to undo on stop.
+ */
+static void zx_route_set_direct(struct zx_eth_priv *priv)
+{
+	u32 clk = readl(priv->base + ZX_ROUTE_CLK);
+	u32 ctrl = readl(priv->base + ZX_ROUTE_CTRL);
+	u32 pon = readl(priv->pon_route);
+
+	printf("route before: clk=0x%08x ctrl=0x%08x pon=0x%08x\n", clk, ctrl, pon);
+	writel(clk & ~ZX_ROUTE_CLK_EN, priv->base + ZX_ROUTE_CLK);
+	writel(ZX_PON_ROUTE_ON, priv->pon_route);
+	writel(ctrl | ZX_ROUTE_XMAC1, priv->base + ZX_ROUTE_CTRL);
+	printf("route after: clk=0x%08x ctrl=0x%08x pon=0x%08x\n",
+	       readl(priv->base + ZX_ROUTE_CLK),
+	       readl(priv->base + ZX_ROUTE_CTRL), readl(priv->pon_route));
+}
+
 static int zx_bringup_routes(struct zx_eth_priv *priv)
 {
 	static const u32 pkt_type[] = { 0, 1, 128, 129 };
@@ -918,6 +986,7 @@ static int zx_bringup_routes(struct zx_eth_priv *priv)
 		if (ret)
 			return ret;
 	}
+	zx_route_set_direct(priv);
 	return 0;
 }
 
@@ -1070,6 +1139,7 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 {
 	void __iomem *idm = priv->base + ZX_IDM;
 	u32 value;
+	u32 ring1, ring2, ring3, ring4;
 	unsigned int i;
 
 	/* RX descriptors are Device/noncacheable; do not run cached memset on them. */
@@ -1107,11 +1177,22 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	writel(0x3d00, idm + 0x10c);
 	writel(0x3d00, idm + 0x110);
 	writel(0x3d00, idm + 0x40c);
+	/*
+	 * Only the normal RX free ring (0x104) belongs to this driver. Linux
+	 * points rings 1..4 at IDM reserved memory (idm_base + IDM_FREE_RING1..4);
+	 * U-Boot has no such allocation, and publishing heap addresses there made
+	 * the RX jumbo / TX normal / TX jumbo / CPU133-extra rings point at
+	 * zero-filled DMA heap. Keep the vendor np_init values instead.
+	 */
+	ring1 = readl(idm + 0x108);
+	ring2 = readl(idm + 0x118);
+	ring3 = readl(idm + 0x11c);
+	ring4 = readl(idm + 0x408);
+	printf("IDM rings: r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
+	       readl(idm + 0x104), ring1, ring2, ring3, ring4);
+	if (!ring1 || !ring2 || !ring3 || !ring4)
+		printf("warning: inherited IDM free rings 1..4 are not programmed\n");
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET, idm + 0x104);
-	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x4000, idm + 0x108);
-	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x8000, idm + 0x118);
-	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x48000, idm + 0x11c);
-	writel(zx_shared.dma_phys + ZX_FREE_OFFSET + 0x88000, idm + 0x408);
 	writel(0, idm + 0xc0);
 	value = (value & 0x8fffffff) | BIT(28);
 	writel(value, idm);
@@ -1274,6 +1355,7 @@ static int zx_start(struct udevice *dev)
 		ret = zx_takeover_shared(priv);
 		if (ret)
 			return ret;
+		zx_idm_cci_enable(priv);
 		zx_ppu_probe(priv);
 		ret = zx_init_backing(priv);
 		if (ret)
@@ -1289,6 +1371,7 @@ static int zx_start(struct udevice *dev)
 		zx_update(priv->top + ZX_PON_GATE, 0, ZX_IDM_ACLK);
 		readl(priv->top + ZX_PON_GATE);
 		zx_shared.gated = false;
+		zx_idm_cci_enable(priv);
 	}
 	zx_smac_down(priv);
 	/* Internal GE PHYs require the NPPT 25 MHz reference before MDIO. */
@@ -1570,7 +1653,10 @@ static int zx_probe(struct udevice *dev)
 	priv->base = dev_remap_addr_name(dev, "nppt");
 	priv->pps = dev_remap_addr_name(dev, "pps");
 	priv->top = dev_remap_addr_name(dev, "topcrm");
-	return priv->base && priv->pps && priv->top ? 0 : -EINVAL;
+	priv->idm_cci = dev_remap_addr_name(dev, "idm-cci");
+	priv->pon_route = dev_remap_addr_name(dev, "pon-route");
+	return priv->base && priv->pps && priv->top && priv->idm_cci &&
+	       priv->pon_route ? 0 : -EINVAL;
 }
 
 static const struct eth_ops zx_eth_ops = {

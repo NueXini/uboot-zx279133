@@ -149,8 +149,10 @@
 			compatible = "zte,zx279133-uboot-lan2";
 			reg = <0 0x19000000 0 0x1000000>,
 			      <0 0x18000000 0 0x1000000>,
-			      <0 0x10e10000 0 0x200>;
-			reg-names = "nppt", "pps", "topcrm";
+			      <0 0x10e10000 0 0x200>,
+			      <0 0x10e00078 0 0x8>,
+			      <0 0x17000080 0 0x4>;
+			reg-names = "nppt", "pps", "topcrm", "idm-cci", "pon-route";
 			zte,hw-port = <2>;
 			zte,smac-index = <1>;
 			phy-handle = <&lan2_phy>;
@@ -162,8 +164,10 @@
 			compatible = "zte,zx279133-uboot-lan2";
 			reg = <0 0x19000000 0 0x1000000>,
 			      <0 0x18000000 0 0x1000000>,
-			      <0 0x10e10000 0 0x200>;
-			reg-names = "nppt", "pps", "topcrm";
+			      <0 0x10e10000 0 0x200>,
+			      <0 0x10e00078 0 0x8>,
+			      <0 0x17000080 0 0x4>;
+			reg-names = "nppt", "pps", "topcrm", "idm-cci", "pon-route";
 			zte,hw-port = <3>;
 			zte,smac-index = <2>;
 			phy-handle = <&lan3_phy>;
@@ -174,8 +178,10 @@
 			compatible = "zte,zx279133-uboot-lan2";
 			reg = <0 0x19000000 0 0x1000000>,
 			      <0 0x18000000 0 0x1000000>,
-			      <0 0x10e10000 0 0x200>;
-			reg-names = "nppt", "pps", "topcrm";
+			      <0 0x10e10000 0 0x200>,
+			      <0 0x10e00078 0 0x8>,
+			      <0 0x17000080 0 0x4>;
+			reg-names = "nppt", "pps", "topcrm", "idm-cci", "pon-route";
 			zte,hw-port = <4>;
 			zte,smac-index = <3>;
 			phy-handle = <&lan4_phy>;
