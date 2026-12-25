@@ -140,6 +140,19 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ZX_FREE_OFFSET		(ZX_TX_OFFSET + ZX_TX_DESC_SIZE)
 #define ZX_POOL_OFFSET		ALIGN(ZX_FREE_OFFSET + ZX_FREE_SIZE, ZX_PAGE_SIZE)
 #define ZX_BOUNCE_OFFSET	(ZX_POOL_OFFSET + ZX_POOL_COUNT * ZX_PAGE_SIZE)
+/*
+ * IDM free rings 1..4, as Linux points them at idm_base + IDM_FREE_RING1..4
+ * (patch 320): a 0x4000-byte RX jumbo ring, then three 0x40000-byte TX normal
+ * / TX jumbo / CPU133-extra rings. U-Boot has no IDM reserved memory, so the
+ * zx_free_rings mode carves them out of the tail of the DMA window, which
+ * zx_idm_init() already zeroes and flushes.
+ */
+#define ZX_IDM_RING_SIZE	0x4000
+#define ZX_IDM_TX_RING_SIZE	0x40000
+#define ZX_RING1_OFFSET		ALIGN(ZX_BOUNCE_OFFSET + ZX_PAGE_SIZE, ZX_PAGE_SIZE)
+#define ZX_RING2_OFFSET		(ZX_RING1_OFFSET + ZX_IDM_RING_SIZE)
+#define ZX_RING3_OFFSET		(ZX_RING2_OFFSET + ZX_IDM_TX_RING_SIZE)
+#define ZX_RING4_OFFSET		(ZX_RING3_OFFSET + ZX_IDM_TX_RING_SIZE)
 #define ZX_TX_TIMEOUT_US		100000
 
 /* NPPT BMU and SE hash backing: fixed LMB-reserved windows of vendor RAM. */
@@ -197,6 +210,7 @@ static_assert(sizeof(struct zx_desc) == 32);
 static_assert(ZX_RX_DESC_SIZE <= ZX_RX_NC_SIZE);
 static_assert(ZX_RX_NC_SIZE == MMU_SECTION_SIZE);
 static_assert(ZX_BOUNCE_OFFSET + ZX_PAGE_SIZE <= ZX_DMA_SIZE);
+static_assert(ZX_RING4_OFFSET + ZX_IDM_TX_RING_SIZE <= ZX_DMA_SIZE);
 static_assert(ZX_BMU_REQUIRED_SIZE <= ZX_BACKING_WINDOW);
 static_assert(ZX_SE_HASH_REQUIRED_SIZE <= ZX_BACKING_WINDOW);
 static_assert(ZX_BMU_BPPE_SIZE +
@@ -228,7 +242,6 @@ struct zx_eth_shared {
 	struct udevice *held_dev;
 	u8 cursor;
 	u32 running_mask;
-	bool vendor_idm;
 	u32 flags;
 };
 
@@ -273,45 +286,44 @@ static void zx_update(void __iomem *reg, u32 clear, u32 set)
 }
 
 /*
- * Board-side bisect switches for the inherited-NPPT RX path. They exist only
- * to answer "which first-start write breaks ingress" without one rebuild per
- * experiment; none of them is a supported operating mode.
- *   zx_debug=1         dump NPPT/SMAC/IDM while the interface is up and again
- *                      just before stop. zx_stop() gates IDM ACLK, so a
- *                      console md.l after a failed ping reads IDM with its
- *                      clock off and hangs the bus.
- *   zx_skip_backing=1  keep the vendor np_init BMU/SE hash tables
- *   zx_skip_drain=1    keep the vendor IDM RX credits pending
- *   zx_skip_idm=1      keep the vendor IDM rings/masks/descriptors; only the
- *                      TX base is published, so TX is unverified and RX is
- *                      reported as vendor queue counts instead of packets
+ * Board-side switches for the inherited-NPPT RX path. They exist only to
+ * answer "which first-start write breaks ingress" without one rebuild per
+ * experiment; neither is a supported operating mode.
+ *   zx_debug=1        dump NPPT/SMAC/IDM while the interface is up and again
+ *                     just before stop. zx_stop() gates IDM ACLK, so a
+ *                     console md.l after a failed ping reads IDM with its
+ *                     clock off and hangs the bus.
+ *   zx_free_rings=1   also program IDM free rings 1..4 (0x108/0x118/0x11c/
+ *                     0x408) out of the tail of the DMA window, the way Linux
+ *                     idm_tx_configure() points them at IDM reserved memory.
+ *                     Vendor np_init leaves all four at 0.
  *
- * The switches are re-read on every start, so zx_debug can be toggled between
- * pings. The three skip switches only take effect on the first start of a boot
- * (takeover, BMU/SE backing and IDM init run once), so changing them needs a
- * power cycle.
+ * Both are re-read on every start, so zx_debug can be toggled between pings.
+ * zx_free_rings only takes effect on the first start of a boot (IDM init runs
+ * once), so changing it needs a power cycle.
  */
 #define ZX_FLAG_DEBUG		BIT(0)
-#define ZX_FLAG_SKIP_BACKING	BIT(1)
-#define ZX_FLAG_SKIP_DRAIN	BIT(2)
-#define ZX_FLAG_SKIP_IDM	BIT(3)
+#define ZX_FLAG_FREE_RINGS	BIT(1)
+
+static bool zx_env_on(const char *name)
+{
+	/* env_get_yesno() returns -1 for an unset variable: treat that as off. */
+	return env_get(name) && env_get_yesno(name) > 0;
+}
 
 static void zx_load_flags(void)
 {
+	const char *debug = env_get("zx_debug");
+	const char *rings = env_get("zx_free_rings");
+
 	zx_shared.flags = 0;
-	if (env_get_yesno("zx_debug"))
+	if (zx_env_on("zx_debug"))
 		zx_shared.flags |= ZX_FLAG_DEBUG;
-	if (env_get_yesno("zx_skip_backing"))
-		zx_shared.flags |= ZX_FLAG_SKIP_BACKING;
-	if (env_get_yesno("zx_skip_drain"))
-		zx_shared.flags |= ZX_FLAG_SKIP_DRAIN;
-	if (env_get_yesno("zx_skip_idm"))
-		zx_shared.flags |= ZX_FLAG_SKIP_IDM;
-	printf("ZX flags: debug=%u skip_backing=%u skip_drain=%u skip_idm=%u\n",
-	       !!(zx_shared.flags & ZX_FLAG_DEBUG),
-	       !!(zx_shared.flags & ZX_FLAG_SKIP_BACKING),
-	       !!(zx_shared.flags & ZX_FLAG_SKIP_DRAIN),
-	       !!(zx_shared.flags & ZX_FLAG_SKIP_IDM));
+	if (zx_env_on("zx_free_rings"))
+		zx_shared.flags |= ZX_FLAG_FREE_RINGS;
+	printf("ZX flags: debug=%u(%s) free_rings=%u(%s)\n",
+	       !!(zx_shared.flags & ZX_FLAG_DEBUG), debug ? debug : "unset",
+	       !!(zx_shared.flags & ZX_FLAG_FREE_RINGS), rings ? rings : "unset");
 }
 
 static void zx_smac_down_idx(struct zx_eth_priv *priv, unsigned int index)
@@ -746,10 +758,6 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 	printf("SIPC after: cfg=0x%08x gap=0x%08x\n",
 	       readl(priv->base + ZX_SIPC_CFG),
 	       readl(priv->base + ZX_SIPC_RX_GAP));
-	if (zx_shared.flags & ZX_FLAG_SKIP_DRAIN) {
-		printf("ZX: keeping vendor IDM RX credits (zx_skip_drain)\n");
-		return 0;
-	}
 	/* Let in-flight RX DMA settle, then return vendor-completed credits. */
 	mb();
 	mdelay(1);
@@ -1238,20 +1246,33 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	writel(0x3d00, idm + 0x110);
 	writel(0x3d00, idm + 0x40c);
 	/*
-	 * Only the normal RX free ring (0x104) belongs to this driver. Linux
-	 * points rings 1..4 at IDM reserved memory (idm_base + IDM_FREE_RING1..4);
-	 * U-Boot has no such allocation, and publishing heap addresses there made
-	 * the RX jumbo / TX normal / TX jumbo / CPU133-extra rings point at
-	 * zero-filled DMA heap. Keep the vendor np_init values instead.
+	 * Only the normal RX free ring (0x104) belongs to this driver by
+	 * default. Linux points rings 1..4 at IDM reserved memory
+	 * (idm_base + IDM_FREE_RING1..4); U-Boot has no such allocation, and
+	 * zx_free_rings=1 carves equivalent zero-filled rings out of the tail
+	 * of the DMA window instead. Vendor np_init leaves all four at 0, which
+	 * is what a plain boot keeps.
 	 */
 	ring1 = readl(idm + 0x108);
 	ring2 = readl(idm + 0x118);
 	ring3 = readl(idm + 0x11c);
 	ring4 = readl(idm + 0x408);
-	printf("IDM rings: r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
+	printf("IDM rings: vendor r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
 	       readl(idm + 0x104), ring1, ring2, ring3, ring4);
-	if (!ring1 || !ring2 || !ring3 || !ring4)
+	if (zx_shared.flags & ZX_FLAG_FREE_RINGS) {
+		ring1 = (u32)(zx_shared.dma_phys + ZX_RING1_OFFSET);
+		ring2 = (u32)(zx_shared.dma_phys + ZX_RING2_OFFSET);
+		ring3 = (u32)(zx_shared.dma_phys + ZX_RING3_OFFSET);
+		ring4 = (u32)(zx_shared.dma_phys + ZX_RING4_OFFSET);
+		writel(ring1, idm + 0x108);
+		writel(ring2, idm + 0x118);
+		writel(ring3, idm + 0x11c);
+		writel(ring4, idm + 0x408);
+		printf("IDM rings: zx_free_rings r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
+		       ring1, ring2, ring3, ring4);
+	} else if (!ring1 || !ring2 || !ring3 || !ring4) {
 		printf("warning: inherited IDM free rings 1..4 are not programmed\n");
+	}
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET, idm + 0x104);
 	writel(0, idm + 0xc0);
 	value = (value & 0x8fffffff) | BIT(28);
@@ -1277,41 +1298,6 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	printf("IDM post: ctl=0x%08x int=0x%08x mask=0x%08x local=0x%08x bp=0x%08x\n",
 	       readl(idm), readl(idm + 0x40), readl(idm + 0x44),
 	       readl(idm + 0x50), readl(idm + ZX_BP_REFILL));
-}
-
-/*
- * zx_skip_idm bisect mode: publish nothing but our TX descriptor base so an
- * ARP request can still leave, and leave every RX-side IDM word (0x00, 0x08,
- * 0x70, 0x104, the masks and the vendor credits) exactly as np_init left it.
- * zx_recv() then reports vendor queue counts instead of walking descriptors
- * this driver does not own. TX is unverified in this mode.
- */
-static void zx_idm_tx_only(struct zx_eth_priv *priv)
-{
-	void __iomem *idm = priv->base + ZX_IDM;
-
-	memset_io(zx_shared.rx, 0, ZX_RX_NC_SIZE);
-	memset(zx_shared.dma + ZX_RX_NC_SIZE, 0, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
-	zx_flush(zx_shared.dma + ZX_RX_NC_SIZE, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
-	printf("IDM vendor: ctl=0x%08x rxbase=0x%08x depth=0x%08x r0=0x%08x mask=0x%08x local=0x%08x\n",
-	       readl(idm), readl(idm + 8), readl(idm + 0x70), readl(idm + 0x104),
-	       readl(idm + 0x44), readl(idm + 0x50));
-	zx_shared.tx_done = readl(idm + ZX_TX_DONE) & 0xffff;
-	zx_shared.tx_prod = zx_shared.tx_done & (ZX_TX_DEPTH - 1);
-	writel(zx_shared.dma_phys + ZX_TX_OFFSET, idm + 4);
-	zx_shared.owned = true;
-	zx_shared.vendor_idm = true;
-	printf("IDM vendor: TX base=0x%08x only; RX left as np_init programmed it\n",
-	       readl(idm + 4));
-}
-
-static int zx_init_backing_maybe(struct zx_eth_priv *priv)
-{
-	if (zx_shared.flags & ZX_FLAG_SKIP_BACKING) {
-		printf("ZX: keeping vendor BMU/SE hash tables (zx_skip_backing)\n");
-		return 0;
-	}
-	return zx_init_backing(priv);
 }
 
 /* Diagnostic-only offsets: Linux programs these, this driver does not. */
@@ -1360,7 +1346,12 @@ static void zx_dump(struct zx_eth_priv *priv, const char *when)
 {
 	void __iomem *idm = priv->base + ZX_IDM;
 	void __iomem *smac = priv->base + ZX_SMAC(priv->smac_index);
+	unsigned int posted = 0;
 	unsigned int i;
+
+	for (i = 0; i < ZX_POOL_COUNT; i++)
+		if (zx_shared.posted[i])
+			posted++;
 
 	printf("ZX debug (%s): port=%u smac=%u flags=0x%08x\n", when,
 	       priv->hw_port, priv->smac_index, zx_shared.flags);
@@ -1467,11 +1458,30 @@ static void zx_dump(struct zx_eth_priv *priv, const char *when)
 	       readl(idm + ZX_BP_REFILL), readl(idm + 0x104), readl(idm + 0x108),
 	       readl(idm + 0x10c), readl(idm + 0x110), readl(idm + 0x118),
 	       readl(idm + 0x11c), readl(idm + 0x408), readl(idm + 0x40c));
-	printf("  drv: dma=0x%08llx rx_cons0=0x%04x bp_prod=0x%04x tx_prod=0x%04x tx_done=0x%04x held=%d owned=%u gated=%u\n",
+	printf("  drv: dma=0x%08llx rx_cons0=0x%04x bp_prod=0x%04x tx_prod=0x%04x tx_done=0x%04x held=%d owned=%u gated=%u posted=%u/%u\n",
 	       (unsigned long long)zx_shared.dma_phys, zx_shared.rx_cons[0],
 	       zx_shared.bp_prod, zx_shared.tx_prod, zx_shared.tx_done,
 	       zx_shared.held_buf, zx_shared.owned ? 1 : 0,
-	       zx_shared.gated ? 1 : 0);
+	       zx_shared.gated ? 1 : 0, posted, ZX_POOL_COUNT);
+	printf("  drv-rings: r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x (zx_free_rings=%u)\n",
+	       (u32)(zx_shared.dma_phys + ZX_FREE_OFFSET),
+	       (u32)(zx_shared.dma_phys + ZX_RING1_OFFSET),
+	       (u32)(zx_shared.dma_phys + ZX_RING2_OFFSET),
+	       (u32)(zx_shared.dma_phys + ZX_RING3_OFFSET),
+	       (u32)(zx_shared.dma_phys + ZX_RING4_OFFSET),
+	       !!(zx_shared.flags & ZX_FLAG_FREE_RINGS));
+	printf("  drv-buf: payload_off=0x%x buf0=0x%08x buf%u=0x%08x\n",
+	       ZX_PAYLOAD_OFFSET,
+	       (u32)(zx_shared.dma_phys + ZX_POOL_OFFSET + ZX_PAYLOAD_OFFSET),
+	       ZX_POOL_COUNT - 1,
+	       (u32)(zx_shared.dma_phys + ZX_POOL_OFFSET +
+		      (ZX_POOL_COUNT - 1) * ZX_PAGE_SIZE + ZX_PAYLOAD_OFFSET));
+	printf("  rx-desc0[0..3]:");
+	for (i = 0; i < 4; i++)
+		printf(" %08x/%08x",
+		       le32_to_cpu(READ_ONCE(zx_shared.rx[i].address)),
+		       le32_to_cpu(READ_ONCE(zx_shared.rx[i].length_flags)));
+	printf("\n");
 	if (zx_shared.bp) {
 		printf("  bp[0..7]:");
 		for (i = 0; i < 8; i++)
@@ -1610,10 +1620,8 @@ static int zx_start(struct udevice *dev)
 	if (priv->running)
 		return 0;
 	zx_load_flags();
-	if (zx_shared.owned &&
-	    (zx_shared.flags & (ZX_FLAG_SKIP_BACKING | ZX_FLAG_SKIP_DRAIN |
-				ZX_FLAG_SKIP_IDM)))
-		printf("ZX: skip switches only apply to the first start; power-cycle to apply\n");
+	if (zx_shared.owned && (zx_shared.flags & ZX_FLAG_FREE_RINGS))
+		printf("ZX: zx_free_rings only applies to the first start; power-cycle to apply\n");
 	if (!zx_shared.owned) {
 		ret = zx_check_handoff(priv);
 		if (ret)
@@ -1623,7 +1631,7 @@ static int zx_start(struct udevice *dev)
 			return ret;
 		zx_idm_cci_enable(priv);
 		zx_ppu_probe(priv);
-		ret = zx_init_backing_maybe(priv);
+		ret = zx_init_backing(priv);
 		if (ret)
 			return ret;
 		ret = zx_alloc_dma(priv);
@@ -1646,10 +1654,7 @@ static int zx_start(struct udevice *dev)
 	if (ret)
 		goto fail;
 	if (first)
-		if (zx_shared.flags & ZX_FLAG_SKIP_IDM)
-			zx_idm_tx_only(priv);
-		else
-			zx_idm_init(priv);
+		zx_idm_init(priv);
 	priv->running = true;
 	zx_shared.running_mask |= BIT(priv->smac_index);
 	ret = zx_write_hwaddr(dev);
@@ -1795,19 +1800,6 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 
 		if (polls++ < 2)
 			printf("RX poll %u\n", polls);
-	}
-	if (zx_shared.vendor_idm) {
-		static unsigned int vendor_hits;
-		unsigned int queue;
-
-		/* Vendor rings own the descriptors; report counts only. */
-		for (queue = 0; queue < ZX_CPU_RX_QUEUES; queue++) {
-			u16 count = zx_rx_count(priv, queue);
-
-			if (count && vendor_hits++ < 16)
-				printf("RX vendor q=%u count=%u\n", queue, count);
-		}
-		return -EAGAIN;
 	}
 	/* Bounded work even under a flood of malformed/foreign-port packets. */
 	for (scanned = 0; scanned < 32; scanned++) {
