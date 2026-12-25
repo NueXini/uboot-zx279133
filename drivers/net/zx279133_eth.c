@@ -228,6 +228,8 @@ struct zx_eth_shared {
 	struct udevice *held_dev;
 	u8 cursor;
 	u32 running_mask;
+	bool vendor_idm;
+	u32 flags;
 };
 
 struct zx_eth_priv {
@@ -268,6 +270,48 @@ static void zx_flush(const void *ptr, size_t size)
 static void zx_update(void __iomem *reg, u32 clear, u32 set)
 {
 	writel((readl(reg) & ~clear) | set, reg);
+}
+
+/*
+ * Board-side bisect switches for the inherited-NPPT RX path. They exist only
+ * to answer "which first-start write breaks ingress" without one rebuild per
+ * experiment; none of them is a supported operating mode.
+ *   zx_debug=1         dump NPPT/SMAC/IDM while the interface is up and again
+ *                      just before stop. zx_stop() gates IDM ACLK, so a
+ *                      console md.l after a failed ping reads IDM with its
+ *                      clock off and hangs the bus.
+ *   zx_skip_backing=1  keep the vendor np_init BMU/SE hash tables
+ *   zx_skip_drain=1    keep the vendor IDM RX credits pending
+ *   zx_skip_idm=1      keep the vendor IDM rings/masks/descriptors; only the
+ *                      TX base is published, so TX is unverified and RX is
+ *                      reported as vendor queue counts instead of packets
+ *
+ * The switches are re-read on every start, so zx_debug can be toggled between
+ * pings. The three skip switches only take effect on the first start of a boot
+ * (takeover, BMU/SE backing and IDM init run once), so changing them needs a
+ * power cycle.
+ */
+#define ZX_FLAG_DEBUG		BIT(0)
+#define ZX_FLAG_SKIP_BACKING	BIT(1)
+#define ZX_FLAG_SKIP_DRAIN	BIT(2)
+#define ZX_FLAG_SKIP_IDM	BIT(3)
+
+static void zx_load_flags(void)
+{
+	zx_shared.flags = 0;
+	if (env_get_yesno("zx_debug"))
+		zx_shared.flags |= ZX_FLAG_DEBUG;
+	if (env_get_yesno("zx_skip_backing"))
+		zx_shared.flags |= ZX_FLAG_SKIP_BACKING;
+	if (env_get_yesno("zx_skip_drain"))
+		zx_shared.flags |= ZX_FLAG_SKIP_DRAIN;
+	if (env_get_yesno("zx_skip_idm"))
+		zx_shared.flags |= ZX_FLAG_SKIP_IDM;
+	printf("ZX flags: debug=%u skip_backing=%u skip_drain=%u skip_idm=%u\n",
+	       !!(zx_shared.flags & ZX_FLAG_DEBUG),
+	       !!(zx_shared.flags & ZX_FLAG_SKIP_BACKING),
+	       !!(zx_shared.flags & ZX_FLAG_SKIP_DRAIN),
+	       !!(zx_shared.flags & ZX_FLAG_SKIP_IDM));
 }
 
 static void zx_smac_down_idx(struct zx_eth_priv *priv, unsigned int index)
@@ -702,6 +746,10 @@ static int zx_takeover_shared(struct zx_eth_priv *priv)
 	printf("SIPC after: cfg=0x%08x gap=0x%08x\n",
 	       readl(priv->base + ZX_SIPC_CFG),
 	       readl(priv->base + ZX_SIPC_RX_GAP));
+	if (zx_shared.flags & ZX_FLAG_SKIP_DRAIN) {
+		printf("ZX: keeping vendor IDM RX credits (zx_skip_drain)\n");
+		return 0;
+	}
 	/* Let in-flight RX DMA settle, then return vendor-completed credits. */
 	mb();
 	mdelay(1);
@@ -1231,6 +1279,207 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	       readl(idm + 0x50), readl(idm + ZX_BP_REFILL));
 }
 
+/*
+ * zx_skip_idm bisect mode: publish nothing but our TX descriptor base so an
+ * ARP request can still leave, and leave every RX-side IDM word (0x00, 0x08,
+ * 0x70, 0x104, the masks and the vendor credits) exactly as np_init left it.
+ * zx_recv() then reports vendor queue counts instead of walking descriptors
+ * this driver does not own. TX is unverified in this mode.
+ */
+static void zx_idm_tx_only(struct zx_eth_priv *priv)
+{
+	void __iomem *idm = priv->base + ZX_IDM;
+
+	memset_io(zx_shared.rx, 0, ZX_RX_NC_SIZE);
+	memset(zx_shared.dma + ZX_RX_NC_SIZE, 0, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
+	zx_flush(zx_shared.dma + ZX_RX_NC_SIZE, ZX_DMA_SIZE - ZX_RX_NC_SIZE);
+	printf("IDM vendor: ctl=0x%08x rxbase=0x%08x depth=0x%08x r0=0x%08x mask=0x%08x local=0x%08x\n",
+	       readl(idm), readl(idm + 8), readl(idm + 0x70), readl(idm + 0x104),
+	       readl(idm + 0x44), readl(idm + 0x50));
+	zx_shared.tx_done = readl(idm + ZX_TX_DONE) & 0xffff;
+	zx_shared.tx_prod = zx_shared.tx_done & (ZX_TX_DEPTH - 1);
+	writel(zx_shared.dma_phys + ZX_TX_OFFSET, idm + 4);
+	zx_shared.owned = true;
+	zx_shared.vendor_idm = true;
+	printf("IDM vendor: TX base=0x%08x only; RX left as np_init programmed it\n",
+	       readl(idm + 4));
+}
+
+static int zx_init_backing_maybe(struct zx_eth_priv *priv)
+{
+	if (zx_shared.flags & ZX_FLAG_SKIP_BACKING) {
+		printf("ZX: keeping vendor BMU/SE hash tables (zx_skip_backing)\n");
+		return 0;
+	}
+	return zx_init_backing(priv);
+}
+
+/* Diagnostic-only offsets: Linux programs these, this driver does not. */
+#define ZX_GLB_OAM_EN		0x0010
+#define ZX_GREG_SMAC_RUNT	0x0034
+#define ZX_GREG_SMAC6_RUNT	0x004c
+#define ZX_GREG_XMAC_RUNT0	0x00d0
+#define ZX_GREG_XMAC_RUNT1	0x00d4
+#define ZX_GREG_BUFFER_USABLE	0x006c
+#define ZX_ISU_CFG		0x10000
+#define ZX_ISU_INIT_REQ		0x10004
+#define ZX_ISU_DWRR_WEIGHT	0x10040
+#define ZX_ISU_RING_GAP		0x1010c
+#define ZX_ODMA_ISU_SP_EN	0x14000
+#define ZX_SDET_FRAME_CFG	0x2040
+#define ZX_SDET_DOWN_FRAME_CFG	0x2044
+#define ZX_SPA_TRAP_DMAC_HI	0x8398
+#define ZX_SPA_TRAP_DMAC_LO	0x839c
+#define ZX_SOPC_DUPLEX		0x343f0
+/*
+ * SMAC MMC counters. Only 0x714/0x718/0x780/0x784 are evidenced in ZWRT
+ * (406-net-zx279133-direct-multiport-wan.patch); the error block is the
+ * dwmac4-compatible layout inferred from them and is printed as a hint only.
+ */
+#define ZX_SMAC_MMC_TX_OCTETS	0x0714
+#define ZX_SMAC_MMC_TX_FRAMES	0x0718
+#define ZX_SMAC_MMC_RX_FRAMES	0x0780
+#define ZX_SMAC_MMC_RX_OCTETS	0x0784
+#define ZX_SMAC_MMC_RX_BCAST	0x078c
+#define ZX_SMAC_MMC_RX_MCAST	0x0790
+#define ZX_SMAC_MMC_RX_CRC	0x0794
+#define ZX_SMAC_MMC_RX_ALIGN	0x0798
+#define ZX_SMAC_MMC_RX_RUNT	0x079c
+#define ZX_SMAC_MMC_RX_JABBER	0x07a0
+#define ZX_SMAC_MMC_RX_UNDER	0x07a4
+#define ZX_SMAC_MMC_RX_OVER	0x07a8
+#define ZX_SMAC_MMC_RX_UNICAST	0x07c4
+
+/*
+ * zx_debug dump. Everything is read while the interface is still up, i.e.
+ * before zx_stop() gates IDM ACLK. GREG/BMU/SMAC/ISU/SDET/SPA offsets are the
+ * ones Linux zx279133_{greg,bmu,smac,nppu,sdet,spa}_prepare() program; IDM
+ * offsets match zx_idm_init() and patch 406 idm_tx_configure().
+ */
+static void zx_dump(struct zx_eth_priv *priv, const char *when)
+{
+	void __iomem *idm = priv->base + ZX_IDM;
+	void __iomem *smac = priv->base + ZX_SMAC(priv->smac_index);
+	unsigned int i;
+
+	printf("ZX debug (%s): port=%u smac=%u flags=0x%08x\n", when,
+	       priv->hw_port, priv->smac_index, zx_shared.flags);
+	printf("  top: gate=0x%08x cci=0x%08x/0x%08x ppu_agclk=0x%08x\n",
+	       readl(priv->top + ZX_PON_GATE), readl(priv->idm_cci),
+	       readl(priv->idm_cci + 4),
+	       readl(priv->pps + ZX_PPU_AGCLK_CFG));
+	printf("  greg: size=0x%08x usable=0x%08x red=0x%08x smac6=0x%08x xmac0=0x%08x xmac1=0x%08x\n",
+	       readl(priv->base + ZX_BMU_BUFFER_SIZE),
+	       readl(priv->base + ZX_GREG_BUFFER_USABLE),
+	       readl(priv->base + ZX_BMU_USABLE_SIZE),
+	       readl(priv->base + ZX_GREG_SMAC6_RUNT),
+	       readl(priv->base + ZX_GREG_XMAC_RUNT0),
+	       readl(priv->base + ZX_GREG_XMAC_RUNT1));
+	printf("  greg-smac:");
+	for (i = 0; i < 4; i++)
+		printf(" 0x%08x", readl(priv->base + ZX_GREG_SMAC_RUNT + 4 * i));
+	printf(" uni=0x%08x glb=0x%08x\n",
+	       readl(priv->base + 0x14 + 4 * priv->smac_index),
+	       readl(priv->base + ZX_GLB_OAM_EN));
+	printf("  bmu: en=0x%08x bppi=0x%08x bpo=0x%08x ncfg=0x%08x jcfg=0x%08x nmax=0x%08x jmax=0x%08x ncount=0x%08x jcount=0x%08x\n",
+	       readl(priv->base + ZX_BMU_ENABLE),
+	       readl(priv->base + ZX_BMU_BPPI_THRESH),
+	       readl(priv->base + ZX_BMU_BPO_THRESH),
+	       readl(priv->base + ZX_BMU_NORMAL_CFG),
+	       readl(priv->base + ZX_BMU_JUMBO_CFG),
+	       readl(priv->base + ZX_BMU_NORMAL_INDEX_MAX),
+	       readl(priv->base + ZX_BMU_JUMBO_INDEX_MAX),
+	       readl(priv->base + ZX_BMU_NORMAL_COUNT_REG),
+	       readl(priv->base + ZX_BMU_JUMBO_COUNT_REG));
+	printf("  bmu-base: 0x54=0x%08x 0x58=0x%08x 0x5c=0x%08x 0x60=0x%08x 0x64=0x%08x\n",
+	       readl(priv->base + ZX_BMU_BPPE_BASE),
+	       readl(priv->base + ZX_BMU_JUMBO_BPPE_BASE),
+	       readl(priv->base + ZX_BMU_DESC_BASE),
+	       readl(priv->base + ZX_BMU_NORMAL_BASE),
+	       readl(priv->base + ZX_BMU_JUMBO_BASE));
+	printf("  sipc: cfg=0x%08x gap=0x%08x ready=0x%08x\n",
+	       readl(priv->base + ZX_SIPC_CFG),
+	       readl(priv->base + ZX_SIPC_RX_GAP),
+	       readl(priv->base + ZX_NP_READY));
+	printf("  isu: cfg=0x%08x init=0x%08x dwrr=0x%08x gap=0x%08x odma=0x%08x\n",
+	       readl(priv->base + ZX_ISU_CFG),
+	       readl(priv->base + ZX_ISU_INIT_REQ),
+	       readl(priv->base + ZX_ISU_DWRR_WEIGHT),
+	       readl(priv->base + ZX_ISU_RING_GAP),
+	       readl(priv->base + ZX_ODMA_ISU_SP_EN));
+	printf("  sdet: up=0x%08x down=0x%08x\n",
+	       readl(priv->base + ZX_SDET_FRAME_CFG),
+	       readl(priv->base + ZX_SDET_DOWN_FRAME_CFG));
+	printf("  spa-mac:");
+	for (i = 0; i < 8; i++)
+		printf(" %08x/%04x", readl(priv->base + ZX_SPA_MAC_HI + 8 * i),
+		       readl(priv->base + ZX_SPA_MAC_LO + 8 * i) & 0xffff);
+	printf("\n  spa-trap:");
+	for (i = 0; i < 4; i++)
+		printf(" %08x/%04x",
+		       readl(priv->base + ZX_SPA_TRAP_DMAC_HI + 8 * i),
+		       readl(priv->base + ZX_SPA_TRAP_DMAC_LO + 8 * i) & 0xffff);
+	printf("\n  smac: conf=0x%08x 0x04=0x%08x 0x08=0x%08x 0x18=0x%08x 0xe0=0x%08x 0xb00=0x%08x 0xd00=0x%08x 0xd30=0x%08x gate=0x%08x\n",
+	       readl(smac), readl(smac + 0x04), readl(smac + 0x08),
+	       readl(smac + 0x18), readl(smac + 0xe0), readl(smac + 0xb00),
+	       readl(smac + 0xd00), readl(smac + 0xd30),
+	       readl(priv->base + 0xb8));
+	printf("  smac-mmc: tx_oct=0x%08x tx_frm=0x%08x rx_frm=0x%08x rx_oct=0x%08x\n",
+	       readl(smac + ZX_SMAC_MMC_TX_OCTETS),
+	       readl(smac + ZX_SMAC_MMC_TX_FRAMES),
+	       readl(smac + ZX_SMAC_MMC_RX_FRAMES),
+	       readl(smac + ZX_SMAC_MMC_RX_OCTETS));
+	printf("  smac-mmc-hint: bcast=0x%08x mcast=0x%08x crc=0x%08x align=0x%08x runt=0x%08x jabber=0x%08x under=0x%08x over=0x%08x uni=0x%08x\n",
+	       readl(smac + ZX_SMAC_MMC_RX_BCAST),
+	       readl(smac + ZX_SMAC_MMC_RX_MCAST),
+	       readl(smac + ZX_SMAC_MMC_RX_CRC),
+	       readl(smac + ZX_SMAC_MMC_RX_ALIGN),
+	       readl(smac + ZX_SMAC_MMC_RX_RUNT),
+	       readl(smac + ZX_SMAC_MMC_RX_JABBER),
+	       readl(smac + ZX_SMAC_MMC_RX_UNDER),
+	       readl(smac + ZX_SMAC_MMC_RX_OVER),
+	       readl(smac + ZX_SMAC_MMC_RX_UNICAST));
+	printf("  sopc: ready=0x%08x send=0x%08x duplex=0x%08x\n",
+	       readl(priv->base + ZX_SOPC_READY(priv->smac_index)),
+	       readl(priv->base + ZX_SOPC_SEND(priv->smac_index)),
+	       readl(priv->base + ZX_SOPC_DUPLEX));
+	printf("  idm: ctl=0x%08x txbase=0x%08x rxbase=0x%08x txcfg=0x%08x\n",
+	       readl(idm), readl(idm + 4), readl(idm + 8), readl(idm + 0xc));
+	printf("  idm-int: 0x40=0x%08x 0x44=0x%08x 0x48=0x%08x 0x4c=0x%08x 0x50=0x%08x\n",
+	       readl(idm + 0x40), readl(idm + 0x44), readl(idm + 0x48),
+	       readl(idm + 0x4c), readl(idm + 0x50));
+	printf("  idm-wm: 0x54=0x%08x 0x58=0x%08x 0x5c=0x%08x 0x60=0x%08x 0x6c=0x%08x 0x70=0x%08x 0x74=0x%08x\n",
+	       readl(idm + 0x54), readl(idm + 0x58), readl(idm + 0x5c),
+	       readl(idm + 0x60), readl(idm + 0x6c), readl(idm + 0x70),
+	       readl(idm + 0x74));
+	printf("  idm-misc: 0x10=0x%08x 0x38=0x%08x 0x88=0x%08x 0x90=0x%08x 0x94=0x%08x 0xbc=0x%08x 0xc0=0x%08x 0x124=0x%08x 0x2c8=0x%08x 0x3fc=0x%08x 0x5c0=0x%08x\n",
+	       readl(idm + 0x10), readl(idm + 0x38),
+	       readl(idm + ZX_RX_RELEASE), readl(idm + 0x90), readl(idm + 0x94),
+	       readl(idm + 0xbc), readl(idm + 0xc0), readl(idm + 0x124),
+	       readl(idm + 0x2c8), readl(idm + 0x3fc), readl(idm + 0x5c0));
+	printf("  idm-rx-q0-15:");
+	for (i = 0; i < 8; i++)
+		printf(" 0x%08x", readl(idm + 0xc4 + 4 * i));
+	printf("\n  idm-rx-q16-23:");
+	for (i = 0; i < 4; i++)
+		printf(" 0x%08x", readl(idm + 0xe4 + 4 * i));
+	printf("\n  idm-bp: 0x100=0x%08x 0x104=0x%08x 0x108=0x%08x 0x10c=0x%08x 0x110=0x%08x 0x118=0x%08x 0x11c=0x%08x 0x408=0x%08x 0x40c=0x%08x\n",
+	       readl(idm + ZX_BP_REFILL), readl(idm + 0x104), readl(idm + 0x108),
+	       readl(idm + 0x10c), readl(idm + 0x110), readl(idm + 0x118),
+	       readl(idm + 0x11c), readl(idm + 0x408), readl(idm + 0x40c));
+	printf("  drv: dma=0x%08llx rx_cons0=0x%04x bp_prod=0x%04x tx_prod=0x%04x tx_done=0x%04x held=%d owned=%u gated=%u\n",
+	       (unsigned long long)zx_shared.dma_phys, zx_shared.rx_cons[0],
+	       zx_shared.bp_prod, zx_shared.tx_prod, zx_shared.tx_done,
+	       zx_shared.held_buf, zx_shared.owned ? 1 : 0,
+	       zx_shared.gated ? 1 : 0);
+	if (zx_shared.bp) {
+		printf("  bp[0..7]:");
+		for (i = 0; i < 8; i++)
+			printf(" 0x%08x", be32_to_cpu(zx_shared.bp[i]));
+		printf("\n");
+	}
+}
+
 static int zx_write_hwaddr(struct udevice *dev)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
@@ -1360,6 +1609,11 @@ static int zx_start(struct udevice *dev)
 		return -EIO;
 	if (priv->running)
 		return 0;
+	zx_load_flags();
+	if (zx_shared.owned &&
+	    (zx_shared.flags & (ZX_FLAG_SKIP_BACKING | ZX_FLAG_SKIP_DRAIN |
+				ZX_FLAG_SKIP_IDM)))
+		printf("ZX: skip switches only apply to the first start; power-cycle to apply\n");
 	if (!zx_shared.owned) {
 		ret = zx_check_handoff(priv);
 		if (ret)
@@ -1369,7 +1623,7 @@ static int zx_start(struct udevice *dev)
 			return ret;
 		zx_idm_cci_enable(priv);
 		zx_ppu_probe(priv);
-		ret = zx_init_backing(priv);
+		ret = zx_init_backing_maybe(priv);
 		if (ret)
 			return ret;
 		ret = zx_alloc_dma(priv);
@@ -1392,7 +1646,10 @@ static int zx_start(struct udevice *dev)
 	if (ret)
 		goto fail;
 	if (first)
-		zx_idm_init(priv);
+		if (zx_shared.flags & ZX_FLAG_SKIP_IDM)
+			zx_idm_tx_only(priv);
+		else
+			zx_idm_init(priv);
 	priv->running = true;
 	zx_shared.running_mask |= BIT(priv->smac_index);
 	ret = zx_write_hwaddr(dev);
@@ -1401,6 +1658,8 @@ static int zx_start(struct udevice *dev)
 	ret = zx_smac_up(priv);
 	if (ret)
 		goto fail;
+	if (zx_shared.flags & ZX_FLAG_DEBUG)
+		zx_dump(priv, "up");
 	printf("LAN%u: SMAC%u / MDIO0 PHY 0x%x, 1000 Mbps full duplex (inherited NPPT)\n",
 	       priv->hw_port, priv->smac_index, priv->phy_addr);
 	return 0;
@@ -1537,6 +1796,19 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		if (polls++ < 2)
 			printf("RX poll %u\n", polls);
 	}
+	if (zx_shared.vendor_idm) {
+		static unsigned int vendor_hits;
+		unsigned int queue;
+
+		/* Vendor rings own the descriptors; report counts only. */
+		for (queue = 0; queue < ZX_CPU_RX_QUEUES; queue++) {
+			u16 count = zx_rx_count(priv, queue);
+
+			if (count && vendor_hits++ < 16)
+				printf("RX vendor q=%u count=%u\n", queue, count);
+		}
+		return -EAGAIN;
+	}
 	/* Bounded work even under a flood of malformed/foreign-port packets. */
 	for (scanned = 0; scanned < 32; scanned++) {
 		struct zx_desc *desc;
@@ -1628,6 +1900,8 @@ static void zx_stop(struct udevice *dev)
 		return;
 	}
 	zx_smac_down(priv);
+	if (zx_shared.flags & ZX_FLAG_DEBUG)
+		zx_dump(priv, "pre-stop");
 	if (zx_shared.held_buf >= 0 && zx_shared.held_dev == dev)
 		zx_release(priv);
 	if (zx_tx_wait(priv)) {
