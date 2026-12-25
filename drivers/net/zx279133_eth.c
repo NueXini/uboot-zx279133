@@ -149,6 +149,16 @@ DECLARE_GLOBAL_DATA_PTR;
  */
 #define ZX_IDM_RING_SIZE	0x4000
 #define ZX_IDM_TX_RING_SIZE	0x40000
+/*
+ * Linux patch 320 vendor free-ring layout, as offsets from idm_base: ring 0 is
+ * the 0x4000-byte RX normal ring, ring 1 the RX jumbo ring, rings 2..4 the
+ * 0x40000-byte TX normal / TX jumbo / CPU133-extra rings.
+ */
+#define ZX_IDM_FREE_RING0	0x1a0000
+#define ZX_IDM_FREE_RING1	(ZX_IDM_FREE_RING0 + 0x4000)
+#define ZX_IDM_FREE_RING2	(ZX_IDM_FREE_RING1 + 0x4000)
+#define ZX_IDM_FREE_RING3	(ZX_IDM_FREE_RING2 + 0x40000)
+#define ZX_IDM_FREE_RING4	(ZX_IDM_FREE_RING3 + 0x40000)
 #define ZX_RING1_OFFSET		ALIGN(ZX_BOUNCE_OFFSET + ZX_PAGE_SIZE, ZX_PAGE_SIZE)
 #define ZX_RING2_OFFSET		(ZX_RING1_OFFSET + ZX_IDM_RING_SIZE)
 #define ZX_RING3_OFFSET		(ZX_RING2_OFFSET + ZX_IDM_TX_RING_SIZE)
@@ -311,6 +321,53 @@ static bool zx_env_on(const char *name)
 	return env_get(name) && env_get_yesno(name) > 0;
 }
 
+static bool zx_env_is(const char *name, const char *want)
+{
+	const char *value = env_get(name);
+
+	if (!value)
+		return false;
+	while (*value && *want) {
+		if (*value++ != *want++)
+			return false;
+	}
+	return !*value && !*want;
+}
+
+/*
+ * Free-ring programming mode for IDM rings 1..4. Linux always writes them at
+ * idm_base + FREE_RING1..4 (patch 330:1559, 406:2202) while vendor np_init
+ * left rings 2..4 at zero on this board, so "linux" is the default.
+ * zx_free_rings=1 stays as an alias for "ours".
+ */
+enum zx_ring_mode {
+	ZX_RINGS_LINUX,
+	ZX_RINGS_VENDOR,
+	ZX_RINGS_OURS,
+};
+
+static enum zx_ring_mode zx_ring_mode(void)
+{
+	if (zx_env_on("zx_free_rings") || zx_env_is("zx_idm_rings", "ours"))
+		return ZX_RINGS_OURS;
+	if (zx_env_is("zx_idm_rings", "vendor"))
+		return ZX_RINGS_VENDOR;
+	return ZX_RINGS_LINUX;
+}
+
+static const char *zx_ring_mode_name(enum zx_ring_mode mode)
+{
+	switch (mode) {
+	case ZX_RINGS_OURS:
+		return "ours";
+	case ZX_RINGS_VENDOR:
+		return "vendor";
+	case ZX_RINGS_LINUX:
+	default:
+		return "linux";
+	}
+}
+
 static void zx_load_flags(void)
 {
 	const char *debug = env_get("zx_debug");
@@ -321,9 +378,10 @@ static void zx_load_flags(void)
 		zx_shared.flags |= ZX_FLAG_DEBUG;
 	if (zx_env_on("zx_free_rings"))
 		zx_shared.flags |= ZX_FLAG_FREE_RINGS;
-	printf("ZX flags: debug=%u(%s) free_rings=%u(%s)\n",
+	printf("ZX flags: debug=%u(%s) free_rings=%u(%s) idm_rings=%s\n",
 	       !!(zx_shared.flags & ZX_FLAG_DEBUG), debug ? debug : "unset",
-	       !!(zx_shared.flags & ZX_FLAG_FREE_RINGS), rings ? rings : "unset");
+	       !!(zx_shared.flags & ZX_FLAG_FREE_RINGS), rings ? rings : "unset",
+	       zx_ring_mode_name(zx_ring_mode()));
 }
 
 static void zx_smac_down_idx(struct zx_eth_priv *priv, unsigned int index)
@@ -1237,6 +1295,7 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	void __iomem *idm = priv->base + ZX_IDM;
 	u32 value;
 	u32 vendor_ctl;
+	u32 vendor_r0, vendor_r1, idm_base;
 	u32 ring1, ring2, ring3, ring4;
 	unsigned int i;
 
@@ -1284,13 +1343,16 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	 * of the DMA window instead. Vendor np_init leaves all four at 0, which
 	 * is what a plain boot keeps.
 	 */
-	ring1 = readl(idm + 0x108);
+	vendor_r0 = readl(idm + 0x104);
+	vendor_r1 = readl(idm + 0x108);
+	ring1 = vendor_r1;
 	ring2 = readl(idm + 0x118);
 	ring3 = readl(idm + 0x11c);
 	ring4 = readl(idm + 0x408);
 	printf("IDM rings: vendor r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
-	       readl(idm + 0x104), ring1, ring2, ring3, ring4);
-	if (zx_shared.flags & ZX_FLAG_FREE_RINGS) {
+	       vendor_r0, ring1, ring2, ring3, ring4);
+	switch (zx_ring_mode()) {
+	case ZX_RINGS_OURS:
 		ring1 = (u32)(zx_shared.dma_phys + ZX_RING1_OFFSET);
 		ring2 = (u32)(zx_shared.dma_phys + ZX_RING2_OFFSET);
 		ring3 = (u32)(zx_shared.dma_phys + ZX_RING3_OFFSET);
@@ -1299,10 +1361,32 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 		writel(ring2, idm + 0x118);
 		writel(ring3, idm + 0x11c);
 		writel(ring4, idm + 0x408);
-		printf("IDM rings: zx_free_rings r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
+		printf("IDM rings: ours r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x\n",
 		       ring1, ring2, ring3, ring4);
-	} else if (!ring1 || !ring2 || !ring3 || !ring4) {
-		printf("warning: inherited IDM free rings 1..4 are not programmed\n");
+		break;
+	case ZX_RINGS_VENDOR:
+		printf("IDM rings: keeping vendor r1..r4\n");
+		break;
+	case ZX_RINGS_LINUX:
+	default:
+		/*
+		 * idm_base is derived from the vendor ring-0 base minus Linux's
+		 * FREE_RING0 offset, so ring 1 must reproduce the value np_init
+		 * already programmed; a mismatch means the vendor layout differs.
+		 */
+		idm_base = vendor_r0 - ZX_IDM_FREE_RING0;
+		ring1 = idm_base + ZX_IDM_FREE_RING1;
+		ring2 = idm_base + ZX_IDM_FREE_RING2;
+		ring3 = idm_base + ZX_IDM_FREE_RING3;
+		ring4 = idm_base + ZX_IDM_FREE_RING4;
+		writel(ring1, idm + 0x108);
+		writel(ring2, idm + 0x118);
+		writel(ring3, idm + 0x11c);
+		writel(ring4, idm + 0x408);
+		printf("IDM rings: linux idm_base=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x (vendor r1 was 0x%08x%s)\n",
+		       idm_base, ring1, ring2, ring3, ring4, vendor_r1,
+		       vendor_r1 == ring1 ? "" : " MISMATCH");
+		break;
 	}
 	writel(zx_shared.dma_phys + ZX_FREE_OFFSET, idm + 0x104);
 	writel(0, idm + 0xc0);
@@ -1326,6 +1410,10 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	/* Publish the complete BE supply ring before its initial credit count. */
 	wmb();
 	writel(ZX_POOL_COUNT, idm + ZX_BP_REFILL);
+	printf("IDM credits: wrote=%u read=0x%08x", ZX_POOL_COUNT,
+	       readl(idm + ZX_BP_REFILL));
+	mdelay(1);
+	printf(" after 1ms=0x%08x\n", readl(idm + ZX_BP_REFILL));
 	printf("IDM post: ctl=0x%08x int=0x%08x mask=0x%08x local=0x%08x bp=0x%08x\n",
 	       readl(idm), readl(idm + 0x40), readl(idm + 0x44),
 	       readl(idm + 0x50), readl(idm + ZX_BP_REFILL));
@@ -1523,11 +1611,77 @@ static void zx_dump(struct zx_eth_priv *priv, const char *when)
 		       le32_to_cpu(READ_ONCE(zx_shared.rx[i].length_flags)));
 	printf("\n");
 	if (zx_shared.bp) {
+		unsigned int nonzero = 0;
+
 		printf("  bp[0..7]:");
 		for (i = 0; i < 8; i++)
 			printf(" 0x%08x", be32_to_cpu(zx_shared.bp[i]));
+		printf("\n  bp[60..67]:");
+		for (i = 60; i < 68; i++)
+			printf(" 0x%08x", be32_to_cpu(zx_shared.bp[i]));
+		for (i = 0; i < ZX_BP_DEPTH; i++)
+			if (zx_shared.bp[i])
+				nonzero++;
+		printf("\n  bp-ring: nonzero=%u/%u prod=%u\n", nonzero, ZX_BP_DEPTH,
+		       zx_shared.bp_prod);
+	}
+	/*
+	 * Descriptor-driven view of every RX ring. zx_recv() used to gate on the
+	 * per-queue counter block at 0xc4.., whose queue mapping is inferred
+	 * rather than evidenced in Linux, so report where hardware actually
+	 * wrote the address ready marker instead.
+	 */
+	{
+		unsigned int q, total = 0;
+
+		for (q = 0; q < ZX_RX_QUEUES; q++) {
+			struct zx_desc *ring = zx_shared.rx + q * ZX_RX_DEPTH;
+			unsigned int hits = 0, first = 0;
+
+			for (i = 0; i < ZX_RX_DEPTH; i++) {
+				if (!le32_to_cpu(READ_ONCE(ring[i].address)))
+					continue;
+				if (!hits)
+					first = i;
+				hits++;
+			}
+			if (!hits)
+				continue;
+			total += hits;
+			printf("  rx-scan q%u: nonzero=%u first=%u addr=0x%08x lf=0x%08x m0=0x%08x m1=0x%08x cons=%u\n",
+			       q, hits, first,
+			       le32_to_cpu(READ_ONCE(ring[first].address)),
+			       le32_to_cpu(READ_ONCE(ring[first].length_flags)),
+			       le32_to_cpu(READ_ONCE(ring[first].metadata[0])),
+			       le32_to_cpu(READ_ONCE(ring[first].metadata[1])),
+			       q < ZX_CPU_RX_QUEUES ? zx_shared.rx_cons[q] : 0);
+		}
+		printf("  rx-scan: total nonzero descs=%u\n", total);
+	}
+	/* Did hardware DMA anything into the posted buffers? */
+	for (i = 0; i < 4; i++) {
+		u8 *data = zx_buffer(priv, i);
+		unsigned int j;
+
+		zx_invalidate(data, 64);
+		printf("  buf%u:", i);
+		for (j = 0; j < 32; j++)
+			printf(" %02x", data[j]);
 		printf("\n");
 	}
+	printf("  idm-sweep 0x80..0xfc:");
+	for (i = 0x80; i <= 0xfc; i += 4) {
+		if (!((i - 0x80) % 32))
+			printf("\n   ");
+		printf(" %03x=%08x", i, readl(idm + i));
+	}
+	printf("\n  idm-sweep 0x100..0x12c:");
+	for (i = 0x100; i <= 0x12c; i += 4) {
+		if (!((i - 0x100) % 32))
+			printf("\n   ");
+		printf(" %03x=%08x", i, readl(idm + i));
+	}
+	printf("\n");
 }
 
 static int zx_write_hwaddr(struct udevice *dev)
@@ -1884,6 +2038,36 @@ static int zx_release(struct zx_eth_priv *priv)
 	return 0;
 }
 
+/*
+ * Hardware keeps its own RX write pointer per queue, and vendor np_init left it
+ * mid-ring on this board (0x88 read back 0x49). Linux polls descriptors
+ * directly and never consults a per-queue counter, so resynchronise rx_cons to
+ * the first ready descriptor instead of assuming index 0.
+ */
+static bool zx_rx_resync(struct zx_eth_priv *priv, unsigned int queue)
+{
+	struct zx_desc *ring = zx_shared.rx + queue * ZX_RX_DEPTH;
+	unsigned int i;
+	u16 cons = zx_shared.rx_cons[queue];
+
+	for (i = 0; i < ZX_RX_DEPTH; i++) {
+		unsigned int index = (cons + i) & (ZX_RX_DEPTH - 1);
+
+		if (!le32_to_cpu(READ_ONCE(ring[index].address)))
+			continue;
+		if (i) {
+			static unsigned int resyncs;
+
+			if (resyncs++ < 8)
+				printf("RX resync q=%u cons %u -> %u (+%u)\n",
+				       queue, cons, index, i);
+			zx_shared.rx_cons[queue] = index;
+		}
+		return true;
+	}
+	return false;
+}
+
 static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
@@ -1900,8 +2084,13 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		if (polls++ < 2)
 			printf("RX poll %u\n", polls);
 	}
-	/* Bounded work even under a flood of malformed/foreign-port packets. */
-	for (scanned = 0; scanned < 32; scanned++) {
+	/*
+	 * Bounded work even under a flood of malformed/foreign-port packets.
+	 * Pass 0 checks rx_cons on every CPU queue; pass 1 additionally follows
+	 * hardware's write pointer with zx_rx_resync().
+	 */
+	for (scanned = 0; scanned < 2 * ZX_CPU_RX_QUEUES; scanned++) {
+		unsigned int pass = scanned / ZX_CPU_RX_QUEUES;
 		struct zx_desc *desc;
 		u32 address, word, offset;
 		unsigned int queue = zx_shared.cursor++ % ZX_CPU_RX_QUEUES;
@@ -1909,16 +2098,29 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		u16 count = zx_rx_count(priv, queue);
 		int length;
 
-		if (!count)
-			continue;
-		if (count > ZX_RX_DEPTH)
-			return zx_fault(priv, "RX count exceeds ring capacity");
+		if (count > ZX_RX_DEPTH) {
+			static unsigned int warns;
+
+			if (warns++ < 4)
+				printf("RX count q=%u is 0x%04x (counter mapping suspect)\n",
+				       queue, count);
+		}
 		desc = zx_shared.rx + queue * ZX_RX_DEPTH +
 		       zx_shared.rx_cons[queue];
 		address = le32_to_cpu(READ_ONCE(desc->address));
-		/* Count can arrive before the DMA ready marker; defer this queue. */
-		if (!address)
-			continue;
+		/*
+		 * The counter block is advisory only: its queue mapping is not
+		 * evidenced in Linux, and hardware may be ahead of rx_cons.
+		 */
+		if (!address) {
+			if (!pass || !zx_rx_resync(priv, queue))
+				continue;
+			desc = zx_shared.rx + queue * ZX_RX_DEPTH +
+			       zx_shared.rx_cons[queue];
+			address = le32_to_cpu(READ_ONCE(desc->address));
+			if (!address)
+				continue;
+		}
 		/* Acquire length/metadata only after observing the nonzero address. */
 		rmb();
 		word = le32_to_cpu(READ_ONCE(desc->length_flags));
