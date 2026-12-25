@@ -1140,6 +1140,31 @@ static int zx_phy_start(struct zx_eth_priv *priv)
 	return -ETIMEDOUT;
 }
 
+/*
+ * zx_smac_up() writes follow Linux zx279133_smac_init(), but the zx_debug
+ * "up" dump read back 0x18/0xe0/0xd00/0xd30 as 0 while conf/0x04/0x08 kept
+ * their written values, so verify every write here: read before, write, read
+ * back, and retry once with the SOPC auto gate closed again. Mismatches are
+ * reported; the programmed sequence itself is unchanged.
+ */
+static void zx_smac_write(struct zx_eth_priv *priv, void __iomem *smac,
+			  u32 offset, u32 value, u32 mask)
+{
+	u32 before = readl(smac + offset);
+	unsigned int attempt;
+
+	for (attempt = 0; attempt < 2; attempt++) {
+		writel(value, smac + offset);
+		if ((readl(smac + offset) & mask) == (value & mask))
+			return;
+		writel(readl(priv->base + 0xb8) & ~ZX_SOPC_GATE,
+		       priv->base + 0xb8);
+		udelay(100);
+	}
+	printf("SMAC%u: +0x%03x did not stick: before=0x%08x wrote=0x%08x after=0x%08x\n",
+	       priv->smac_index, offset, before, value, readl(smac + offset));
+}
+
 static int zx_smac_up(struct zx_eth_priv *priv)
 {
 	unsigned int index = priv->smac_index;
@@ -1160,13 +1185,17 @@ static int zx_smac_up(struct zx_eth_priv *priv)
 	writel(reset & ~BIT(index), priv->base + ZX_RESET);
 	udelay(1800);
 	writel(reset | BIT(index), priv->base + ZX_RESET);
-	writel(0x3fff, smac + 4);
-	writel(0x80000001, smac + 8);
-	writel(0xffff0006, smac + 0x18);
-	writel(0x00011200, smac + 0xe0);
-	zx_update(smac + 0xb00, 0, BIT(9));
-	zx_update(smac + 0xd00, 0, BIT(1));
-	zx_update(smac + 0xd30, 0, BIT(5));
+	zx_smac_write(priv, smac, 0x04, 0x00003fff, ~0U);
+	zx_smac_write(priv, smac, 0x08, 0x80000001, ~0U);
+	zx_smac_write(priv, smac, 0x18, 0xffff0006, ~0U);
+	zx_smac_write(priv, smac, 0xe0, 0x00011200, ~0U);
+	zx_smac_write(priv, smac, 0xb00, readl(smac + 0xb00) & ~BIT(9), ~BIT(9));
+	zx_smac_write(priv, smac, 0xd00, readl(smac + 0xd00) & ~BIT(1), ~BIT(1));
+	zx_smac_write(priv, smac, 0xd30, readl(smac + 0xd30) & ~BIT(5), ~BIT(5));
+	printf("SMAC%u regs: conf=0x%08x 0x04=0x%08x 0x08=0x%08x 0x18=0x%08x 0xe0=0x%08x 0xb00=0x%08x 0xd00=0x%08x 0xd30=0x%08x\n",
+	       index, readl(smac), readl(smac + 0x04), readl(smac + 0x08),
+	       readl(smac + 0x18), readl(smac + 0xe0), readl(smac + 0xb00),
+	       readl(smac + 0xd00), readl(smac + 0xd30));
 	/* 330 smac_link_up: GMII 1000M/full, RX_EN|TX_EN. */
 	writel((0x00fa2203 & ~BIT(15)) | BIT(13), smac);
 	zx_update(priv->base + 0x343f0, BIT(index), 0);
@@ -1207,6 +1236,7 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 {
 	void __iomem *idm = priv->base + ZX_IDM;
 	u32 value;
+	u32 vendor_ctl;
 	u32 ring1, ring2, ring3, ring4;
 	unsigned int i;
 
@@ -1220,7 +1250,8 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	 * before the free-ring bases, then final control/ring depth/RX base,
 	 * then interrupt routing/length words.
 	 */
-	value = readl(idm);
+	vendor_ctl = readl(idm);
+	value = vendor_ctl;
 	value |= 0x000f0000;
 	value = (value & 0xf00fffff) | 0x00f00000;
 	value |= 0x00003000;
@@ -1240,8 +1271,8 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	writel(128, idm + 0x10);
 	writel(0, idm + 0x124);
 	/* Keep the vendor np_init IDM bits Linux never touches (0xbc, 0x2c8). */
-	printf("IDM pre: 0x2c8=0x%08x 0xbc=0x%08x\n",
-	       readl(idm + 0x2c8), readl(idm + 0xbc));
+	printf("IDM pre: ctl=0x%08x 0x2c8=0x%08x 0xbc=0x%08x\n",
+	       vendor_ctl, readl(idm + 0x2c8), readl(idm + 0xbc));
 	writel(0x3d00, idm + 0x10c);
 	writel(0x3d00, idm + 0x110);
 	writel(0x3d00, idm + 0x40c);
@@ -1312,6 +1343,15 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 #define ZX_ISU_DWRR_WEIGHT	0x10040
 #define ZX_ISU_RING_GAP		0x1010c
 #define ZX_ODMA_ISU_SP_EN	0x14000
+/* Values used by Linux zx279133_nppu_early_prepare() (patch 340:5338). */
+#define ZX_ISU_CFG_MASK		GENMASK(1, 0)
+#define ZX_ISU_SPA_SP_EN	BIT(1)
+#define ZX_ISU_INIT_REQ_MASK	GENMASK(2, 0)
+#define ZX_ISU_INIT_REQ_VALUE	0x7
+#define ZX_ISU_DWRR_WEIGHT_VALUE	0x01010202
+#define ZX_ISU_RING_GAP_MASK	GENMASK(11, 0)
+#define ZX_ISU_RING_GAP_VALUE	3
+#define ZX_ODMA_ISU_SP_EN_BIT	BIT(0)
 #define ZX_SDET_FRAME_CFG	0x2040
 #define ZX_SDET_DOWN_FRAME_CFG	0x2044
 #define ZX_SPA_TRAP_DMAC_HI	0x8398
@@ -1609,6 +1649,64 @@ invalid:
 	return -ERANGE;
 }
 
+/*
+ * Linux zx279133_nppu_early_prepare() (340-net-zx279133-npu-tables.patch:5338)
+ * is the only code that initialises the ISU fabric between IDM and the SMACs;
+ * until now this driver merely read those registers in the zx_debug dump. The
+ * board evidence from the f394a351 run is that IDM consumed TX descriptors
+ * while the SMAC1 MMC TX counters stayed 0, and that the SMAC1 MMC RX counters
+ * advanced while every IDM RX queue counter stayed 0, i.e. both directions die
+ * inside that fabric. Mirror the Linux sequence here: wait for the init request
+ * to be idle, request a full init (bits [2:0]), program CFG/DWRR/RING_GAP/ODMA
+ * and wait for the request to be consumed again. RING_GAP is written because
+ * this board is not the zx279132 variant that skips it (vendor np_init left 5).
+ *
+ * A poll timeout is reported but does not abort the start: this is a bring-up
+ * driver, and the zx_debug dump plus the ping attempt are still worth seeing.
+ * Nothing is restored on stop; the second-stage U-Boot net stack is single-shot.
+ */
+static void zx_isu_prepare(struct zx_eth_priv *priv)
+{
+	void __iomem *base = priv->base;
+	u32 cfg, init, dwrr, gap, odma, value;
+	int ret;
+
+	cfg = readl(base + ZX_ISU_CFG);
+	init = readl(base + ZX_ISU_INIT_REQ);
+	dwrr = readl(base + ZX_ISU_DWRR_WEIGHT);
+	gap = readl(base + ZX_ISU_RING_GAP);
+	odma = readl(base + ZX_ODMA_ISU_SP_EN);
+	printf("ISU before: cfg=0x%08x init=0x%08x dwrr=0x%08x gap=0x%08x odma=0x%08x\n",
+	       cfg, init, dwrr, gap, odma);
+
+	ret = readl_poll_sleep_timeout(base + ZX_ISU_INIT_REQ, value,
+				       !(value & ZX_ISU_INIT_REQ_MASK),
+				       10, 10000);
+	if (ret)
+		printf("warning: ISU init request still busy before kick (0x%08x)\n",
+		       value);
+
+	writel((value & ~ZX_ISU_INIT_REQ_MASK) | ZX_ISU_INIT_REQ_VALUE,
+	       base + ZX_ISU_INIT_REQ);
+	writel((cfg & ~ZX_ISU_CFG_MASK) | ZX_ISU_SPA_SP_EN, base + ZX_ISU_CFG);
+	writel(ZX_ISU_DWRR_WEIGHT_VALUE, base + ZX_ISU_DWRR_WEIGHT);
+	writel((gap & ~ZX_ISU_RING_GAP_MASK) | ZX_ISU_RING_GAP_VALUE,
+	       base + ZX_ISU_RING_GAP);
+	writel(odma | ZX_ODMA_ISU_SP_EN_BIT, base + ZX_ODMA_ISU_SP_EN);
+
+	ret = readl_poll_sleep_timeout(base + ZX_ISU_INIT_REQ, value,
+				       !(value & ZX_ISU_INIT_REQ_MASK),
+				       10, 10000);
+	if (ret)
+		printf("warning: ISU init request did not clear (0x%08x)\n",
+		       value);
+
+	printf("ISU after: cfg=0x%08x init=0x%08x dwrr=0x%08x gap=0x%08x odma=0x%08x\n",
+	       readl(base + ZX_ISU_CFG), readl(base + ZX_ISU_INIT_REQ),
+	       readl(base + ZX_ISU_DWRR_WEIGHT), readl(base + ZX_ISU_RING_GAP),
+	       readl(base + ZX_ODMA_ISU_SP_EN));
+}
+
 static int zx_start(struct udevice *dev)
 {
 	struct zx_eth_priv *priv = dev_get_priv(dev);
@@ -1637,6 +1735,7 @@ static int zx_start(struct udevice *dev)
 		ret = zx_alloc_dma(priv);
 		if (ret)
 			return ret;
+		zx_isu_prepare(priv);
 		ret = zx_bringup_routes(priv);
 		if (ret)
 			goto fail;
