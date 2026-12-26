@@ -192,34 +192,31 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配。本阶段 U-Boot 驱�
 **没有** `booti`、`go`、`fatload`/`ext4load`、`mmc`、`usb`、`dhcp`。
 `memtester` 可直接用于 RAM 稳定性预检，不需要额外下载工具。
 
-剩余步骤：
+实测结果见
+[`docs/SK-D840N/sk-d840n-p2a-p0d-results.md`](docs/SK-D840N/sk-d840n-p2a-p0d-results.md)：
 
-1. 用 `loady 0x84000000`（ymodem，串口）把 RAM FIT 传入 `0x84000000`；原厂
-   没有预设 `loadaddr`，地址必须显式给出。不用 `0x86000000`：FIT 里 kernel 的
-   `load` 就是 `0x86000000`，从同一个地址加载会让 `bootm` 原地跳过搬运，测的是
-   另一条路径；`0x84000000` 是本阶段 `CONFIG_SYS_LOAD_ADDR`，FIT 尾部止于约
-   `0x846c590`，与目标地址不重叠。
-2. 原厂支持标准 FIT 命令，候选形式为 `bootm 0x84000000#conf@133`；镜像头的
-   `text_offset`/`flags` 使 `booti_setup` 反算出同一地址，不搬移镜像。
-   `#conf@133` 这种带 unit address 的配置名在 FDT 中不常见，仍属待实测项；
-   若 `bootm` 报“找不到配置”，改用 `bootm 0x84000000` 或改配置节点名。
-3. 出现 `SK-D840N> ` 后先检查串口、计时和 `bdinfo`。默认版配置三秒后执行本阶段
-   的 `zxboot`；debug 版 `bootdelay=-1` 完全不会自动执行，也不会去读 NAND。
-4. 执行 `mtd list` 核对 NAND 型号、容量与分区，再用 `zxboot` 验证读取
-   `kernel1`。现有机上 `kernel1` 仍是原厂镜像（见「flash 布局和启动格式」），
-   所以这一步验证的是 NAND 读取、坏块跳读与 FIT 校验路径，**不是「启动 ZWRT」**；
-   后者要先把 ZWRT 包写进槽，属于 P2。该命令只读槽数据，不更新原厂槽选择元数据。
-5. 串口临时启动 ZWRT initramfs 可使用 `loady 0x84000000`，接收完成后执行
-   `bootm 0x84000000#conf@133`；这需要发送裸 FIT，不能发送 sysupgrade tar。
+1. `tftpboot 0x84000000` 传 debug RAM FIT（`595200` 字节，crc32 `c4ad29f3`），
+   `crc32 0x84000000 0x91500` 核对后 `bootm 0x84000000#conf@133` 已实测成功；
+   `#conf@133` 这种配置名可正常找到，不需要退回无 unit address 写法。
+2. 进入二级 U-Boot 后串口正常、`bdinfo` 与 `mtd list` 正常；`mtd list` 列出 15 个分区
+   （`spi-nand0` 256 MiB）。
+3. `zxboot` 从 `kernel1` 读出 ZTE 头 + 纯 FIT，跳过坏块、校验 SHA-1/CRC 后启动原厂
+   Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。现有机上 `kernel1`
+   仍是原厂镜像，所以这一步验证的是读取/校验路径，**不是「启动 ZWRT」**；后者属于 P2-B。
+4. RAM-only 救援通道已实测：`httpd` 上传官方 15.5 MB initramfs FIT（15,552,288 B）启动
+   Linux 7.3.8，双核 PSCI v1.0，`/proc/cpuinfo` 两条 `processor`；`zxrescue` 负向样例
+   `-8`/`-22`/`-74` 正常返回，YMODEM 传官方 15.5 MB FIT 成功
+   （`Recovery FIT validated; starting Linux from RAM...`）。
+5. 本轮全部只读 NAND / RAM-only，未写 flash、未 `saveenv`。写 flash 属 P2-B。
 
-验证时注意：`reset` 现在走 WDT0 超时（约 1 s 后掉电重启），但**这条路径未在硬件
-上验证过**；若 `reset` 没反应，说明 WDT0 的时钟 gate 或复位路由与本假设不符，
+注意：`reset` 现在走 WDT0 超时（约 1 s 后掉电重启），但**这条路径仍未在硬件上
+逐项验证**；若 `reset` 没反应，说明 WDT0 的时钟 gate 或复位路由与本假设不符，
 串口会打印 `watchdog never became ready` 或 `did not reset the SoC`。原厂 `saveenv`
 可用，但会改写 NAND 环境区，**不要使用**。
 
 标准 `go` 的 cache/MMU 交接语义与 Linux 启动接口不同，原厂也没有该命令，
-不作为本移植验证入口。RAM 入口仍未验证，因此当前不能承诺替换原厂
-U-Boot 后可启动或可救援。
+不作为本移植验证入口。RAM-only 入口已在单台机器上验证；完整替换首级引导
+（P3）仍需另行评估 DDR/EL3/安全启动等，尚未承诺。
 
 ## flash 布局和启动格式
 
@@ -262,10 +259,11 @@ U-Boot 后可启动或可救援。
 的实际载荷与头部声明不符，`zxboot` 会在 FIT CRC 阶段报错 —— 这本身也是 P0-D 的
 有效结论，不是失败。
 
-原厂 NAND 识别结果为 `c8-92-c8`（GigaDevice/ESMT），256 MiB，128 KiB 块，
-2048 字节页 + 64 字节 OOB。本树 `drivers/mtd/nand/spi/gigadevice.c` 已包含该
+原厂备份机 NAND 识别结果为 `c8-92-c8`（GigaDevice/ESMT），256 MiB，128 KiB 块，
+2048 字节页 + 64 字节 OOB；本树 `drivers/mtd/nand/spi/gigadevice.c` 已包含该
 条目（`GD5F2GM7UExxG`, `0x92`, `NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1)`），
-无需新增厂商表项。
+无需新增厂商表项。后续 P2-A/P0-D 实测机为 Winbond `ef-aa-22`（同容量与页/块规格），
+GigaDevice 颗粒残留回归按用户决定不做。
 
 原厂环境变量存在 NAND 中（`Loading Environment from NAND... OK`，131068 字节
 扇区）。其具体扇区位置未查明，因此本树用 `CONFIG_ENV_IS_NOWHERE`，不写环境。
