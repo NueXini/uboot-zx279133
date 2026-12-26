@@ -13,7 +13,7 @@
 
 适用：原厂 `zxboot`（`U-Boot 2021.01-svn308776`）+ 256 MiB SPI-NAND 的
 SK-D840N，目标是装 ZWRT 正式系统。SK-D840N 在 ZWRT 里走 `zxboot-ubi` 方案，
-**不改原厂环境变量、不换 U-Boot、不写 `boot` 分区**。
+**不手工修改原厂环境变量、不换 U-Boot、不手工写 `boot` 分区**（原厂 U-Boot 自身启动流程会 saveenv 重写 env 扇区，见 §6.5）。
 
 结论：原厂 U-Boot 里**不能**把 ZWRT 包直接 `nand write` 进 flash，必须两步：
 
@@ -168,8 +168,13 @@ sysupgrade -n /tmp/immortalwrt-zte-zx279133-skyworth_sk-d840n-squashfs-sysupgrad
 
 原厂 `zxboot` 的逻辑是：`kernel0` 头部是 `0x99999999` 就校验并启动它；遇到
 UBI（`UBI#`）就跳过，转而 `bootm 0x880001e0#conf@133` 启动
-`kernel1`。刷完后 `kernel0` 区间已是 UBI，于是自动落到 ZWRT，**env 一个字节
-都没改**。
+`kernel1`。刷完后 `kernel0` 区间已是 UBI，于是自动落到 ZWRT。
+
+实测补充：原厂 U-Boot 在该流程中会执行 `set bootargs ... regioncode=0x133` 并
+调用自身 `saveenv`，启动日志出现 `Saving Environment to NAND...`，重写 `boot`
+分区内的 env 区（`0x180000–0x1e0000`，3 个 128 KiB 擦除块）。这是原厂 U-Boot
+自身行为，正常启动流程没有手工修改环境变量；引导本体（`0x0–0x180000`）与
+尾部（`0x1e0000–0x200000`）哈希保持不变。写前请备份整个 `boot` 分区。
 
 ## 7. 手动引导已刷的 kernel1
 
@@ -185,7 +190,8 @@ bootm 0x880001e0#conf@133
 
 ## 8. 回退与救砖
 
-- **原厂 U-Boot 始终在**：`boot` 分区没动，任何情况下都能回到 `=>`，所以
+- **原厂 U-Boot 始终在**：`boot` 引导本体未写（仅原厂自身 saveenv 重写 env 区），
+  任何情况下都能回到 `=>`，所以
   「进不去 U-Boot」不属于本流程的失败模式。
 - **回原厂系统**：必需的是 `mtd3-kernel0.bin` → `0x00200000`（原厂实际引导的
   槽），以及被 UBI 覆盖的六段原厂应用分区：`mtd9-phoneapp0.bin` →

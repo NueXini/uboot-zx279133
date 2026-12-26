@@ -5,7 +5,11 @@ ZX279133 SoC 与 SK-D840N 板级目标。基础提交为 `339ff442`。
 
 后续工作、依赖和验收标准见 [ROADMAP.sk-d840n.md](ROADMAP.sk-d840n.md)。
 
-**当前交付是实验性的 RAM 第二阶段移植，已由 GitHub Actions 编译，尚未上板验证。**
+**当前交付是已在单台 SK-D840N 上实测通过的 RAM 第二阶段 U-Boot；原厂 U-Boot 未替换，完整首级替换（P3）尚未开始。**
+RAM 启动与恢复通道结果见
+[`docs/SK-D840N/sk-d840n-p2a-p0d-results.md`](docs/SK-D840N/sk-d840n-p2a-p0d-results.md)，
+持久安装 ZWRT 正式系统结果见
+[`docs/SK-D840N/sk-d840n-p2b-results.md`](docs/SK-D840N/sk-d840n-p2b-results.md)。
 构建产物的尺寸、段范围与镜像头核对结果见
 [`docs/SK-D840N/sk-d840n-p0b-build.md`](docs/SK-D840N/sk-d840n-p0b-build.md)。
 继续由原厂 bootloader 完成 DDR 训练、PLL/电源、串口 pinmux 和 EL3 初始化；
@@ -201,13 +205,15 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配。本阶段 U-Boot 驱�
 2. 进入二级 U-Boot 后串口正常、`bdinfo` 与 `mtd list` 正常；`mtd list` 列出 15 个分区
    （`spi-nand0` 256 MiB）。
 3. `zxboot` 从 `kernel1` 读出 ZTE 头 + 纯 FIT，跳过坏块、校验 SHA-1/CRC 后启动原厂
-   Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。现有机上 `kernel1`
-   仍是原厂镜像，所以这一步验证的是读取/校验路径，**不是「启动 ZWRT」**；后者属于 P2-B。
+   Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。P0-D 当时机上 `kernel1`
+   仍是原厂镜像，该轮验证的是读取/校验路径；随后 P2-B 已将 ZWRT 正式系统写入
+   `kernel1` + 共享 UBI 并验证自动启动，见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)。
 4. RAM-only 救援通道已实测：`httpd` 上传官方 15.5 MB initramfs FIT（15,552,288 B）启动
    Linux 7.3.8，双核 PSCI v1.0，`/proc/cpuinfo` 两条 `processor`；`zxrescue` 负向样例
    `-8`/`-22`/`-74` 正常返回，YMODEM 传官方 15.5 MB FIT 成功
    （`Recovery FIT validated; starting Linux from RAM...`）。
-5. 本轮全部只读 NAND / RAM-only，未写 flash、未 `saveenv`。写 flash 属 P2-B。
+5. P0-D 该轮全部只读 NAND / RAM-only，未写 flash、未 `saveenv`；P2-B 已完成持久写入
+   （见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)）。
 
 注意：`reset` 现在走 WDT0 超时（约 1 s 后掉电重启），但**这条路径仍未在硬件上
 逐项验证**；若 `reset` 没反应，说明 WDT0 的时钟 gate 或复位路由与本假设不符，

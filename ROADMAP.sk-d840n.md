@@ -15,11 +15,11 @@
 | P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](docs/SK-D840N/sk-d840n-p0a-capture.md) |
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
 | P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md) |
-| P0-D 只读启动 ZWRT | 完成（单台实测） | `05c2cd6`：`mtd list` 正常；`zxboot` 只读 `kernel1`、跳坏块、校验 ZTE 头与纯 FIT 哈希后启动原厂 Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。现机 `kernel1` 仍是原厂镜像，“启动 ZWRT”待 P2-B 写入。见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
+| P0-D 只读启动 ZWRT | 完成（单台实测） | `05c2cd6`：`mtd list` 正常；`zxboot` 只读 `kernel1`、跳坏块、校验 ZTE 头与纯 FIT 哈希后启动原厂 Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。P0-D 时 `kernel1` 仍是原厂镜像；P2-B 写入后已由 `zxboot` 启动 ZWRT 正式系统。见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 完成（单台实测） | `bf821e89`：LAN2 千兆 DHCP/TFTP 与 ping 闭环验证通过，见 P2-A 结果日志 |
 | P2-A RAM-only 救援通道 | 完成（单台实测） | `05c2cd6`：`httpd` 上传官方 15.5 MB initramfs FIT 成功启动 Linux 7.3.8（双核 / PSCI v1.0，`/proc/cpuinfo` 2 条）；`zxrescue` 负向样例 `-8`/`-22`/`-74` 正常返回，YMODEM 传官方 15.5 MB FIT 成功（`Recovery FIT validated; starting Linux from RAM...`）。修复 FIT 内嵌 FDT 8 字节对齐问题；未写 NAND、未 `saveenv`。见 [结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
-| P2-B 持久安装 ZWRT | 待上板（交接见 #5） | 原厂环境变量扇区位置未知，写 NAND 前必须查明；从 RAM initramfs 写入 `kernel1` + 共享 UBI |
+| P2-B 持久安装 ZWRT | 完成（单台实测） | 从 RAM initramfs 执行 `sysupgrade -n` 写入 `kernel1` + 196 MiB 共享 UBI；重启由原厂 `zxboot` 自动落到 `kernel1` 启动 ZWRT 7.3.8（squashfs + UBIFS）。写前查明 env 位于 `boot` 分区 `0x180000–0x1e0000` 并备份全部 15 个分区文件；写后只读分区 `mtd3–mtd7` 哈希不变，`boot` 仅原厂自身 saveenv 重写 env 扇区（变量值未改）；原厂 `=>` 与二级 U-Boot 恢复入口复测通过。见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md) |
 | P3 完整首级替换 | 未开始 | 待 P2-B 后单独评估 DDR/EL3/安全启动/SLAVECPU |
 
 ## 优先级和依赖
@@ -242,20 +242,17 @@ P2/P3 把原厂 U-Boot 换掉后提供者即消失（那时我们由 preloader �
 的 `board_late_init()` 自证 **我们自己的** EL 与 `PSCI_VERSION`，`ft_board_setup()`
 在无 monitor 时把 Linux DT 降为单核；本树继续不开 `ARMV8_PSCI`/`SYSRESET_PSCI`。
 
-P0-D 与 P2-A 已完成（见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md)），下一步主线是 **P2-B：持久安装 ZWRT 正式系统**：
+P0-D、P2-A 与 P2-B 已完成（见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) 与 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)），持久安装闭环已通过单台实测：
 
-1. 前置只读确认与备份：查明原厂环境变量所在 NAND 扇区位置（写 NAND 前必须查明），
-   确认 `boot`/`kernel0`/`kernel1`/`others`/`usercfg` 及共享 UBI 区域当前状态与坏块，
-   备份关键原厂数据并记录哈希。
-2. 按 [刷写手册](docs/SK-D840N/sk-d840n-zwrt-flash.md) 从 RAM initramfs
-   Linux 执行 `sysupgrade -n`，只写 `kernel1` 与共享 UBI，保持 `boot` 分区和原厂环境变量不动。
-3. 验证持久启动进入 ZWRT 正式系统，并确认可返回原厂 U-Boot / `httpd` / `zxrescue` 恢复入口。
+1. 原厂环境变量位于 `boot` 分区 `0x180000–0x1e0000`（3 个 128 KiB 擦除块）；写前已完整备份全部分区（15 个文件，含 `SHA256SUMS`）。
+2. 从 RAM initramfs 执行 `sysupgrade -n` 写入 `kernel1` + 196 MiB 共享 UBI；重启后由原厂 `zxboot` 自动落到 `kernel1` 启动 ZWRT 7.3.8（squashfs + UBIFS）。
+3. 原厂 `=>` 与二级 U-Boot（`httpd`/`zxrescue` 通道）恢复入口复测通过；只读分区 `mtd3–mtd7` 写后哈希不变，`boot` 仅原厂自身 saveenv 重写 env 扇区，环境变量值未改。
 
-暂缓/可选（按需另开 issue）：
+后续可选方向：
+- P3 完整首级替换准入评估：先查 BootROM 接受的头/加载地址/校验规则、DDR 训练与 PLL/复位、EL3/PSCI/SLAVECPU、独立恢复手段，再决定是否推进；评估前不写 `boot` 分区。
 - P0-C 收尾：`reset` 路径取证（`setenv log_level 7` + `reset`）与十轮冷启动循环。
 - P1-A 注入测试：`nanddev_isbad_checked()` 失败传播与 `zxboot` 头/FIT 解析。
 - 残留回归：GigaDevice `GD5F2GM7UExxG` 颗粒 READID + reset 冒烟已按用户决定跳过。
-- P3 完整首级替换：需在 P2-B 后单独评估 DDR/EL3/安全启动/SLAVECPU 证据。
 
 原厂 Linux 侧剩下的唯一未解项是 `[0x91000000,0x93000000)` 32 MiB 的
 **用途**（两端都不用它，只是名字未明），不影响本阶段任何决策。
