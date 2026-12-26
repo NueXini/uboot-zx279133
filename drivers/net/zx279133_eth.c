@@ -57,6 +57,7 @@
 #include <linux/iopoll.h>
 #include <linux/mii.h>
 #include <time.h>
+#include <vsprintf.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -235,7 +236,9 @@ struct zx_eth_shared {
 	struct zx_desc *tx;
 	__be32 *bp;
 	u16 rx_cons[ZX_CPU_RX_QUEUES];
-	u16 bp_prod;
+	/* Vendor ring 0 at its CPU alias: the memory hardware really pops. */
+	__be32 *vendor_bp;
+	u32 vendor_bp_phys;
 	u16 tx_done;
 	u16 tx_prod;
 	bool posted[ZX_POOL_COUNT];
@@ -307,10 +310,16 @@ static void zx_update(void __iomem *reg, u32 clear, u32 set)
  *                     0x408) out of the tail of the DMA window, the way Linux
  *                     idm_tx_configure() points them at IDM reserved memory.
  *                     Vendor np_init leaves all four at 0.
+ *   zx_vendor_ring=<hex CPU address>
+ *                     where vendor free ring 0 lives in CPU DRAM. That is
+ *                     the NP 0xb0000000 ring hardware pops regardless of
+ *                     0x104; the default is its DRAM offset (NP 0xb0000000
+ *                     is CPU 0x90000000 on this 512 MiB board). It must be
+ *                     mapped DRAM, or the access aborts.
  *
- * Both are re-read on every start, so zx_debug can be toggled between pings.
- * zx_free_rings only takes effect on the first start of a boot (IDM init runs
- * once), so changing it needs a power cycle.
+ * zx_debug is re-read on every start, so it can be toggled between pings.
+ * zx_free_rings and zx_vendor_ring only take effect on the first start of a
+ * boot (IDM init runs once), so changing them needs a power cycle.
  */
 #define ZX_FLAG_DEBUG		BIT(0)
 #define ZX_FLAG_FREE_RINGS	BIT(1)
@@ -1276,17 +1285,117 @@ static u8 *zx_buffer(struct zx_eth_priv *priv, unsigned int index)
 	       ZX_PAYLOAD_OFFSET;
 }
 
+/*
+ * Hardware pops free pointer number i while writing RX descriptor number i
+ * (board runs: descriptor 96 used pointer 96, descriptor 182 used pointer
+ * 182), and writing 0x104 does not retarget that pop: every pointer came
+ * from the ring vendor np_init filled. Instead of retargeting or resetting
+ * that index, make every slot of both rings valid: slot s always offers
+ * buffer s % ZX_POOL_COUNT, so buffer b is reused only by descriptor b + 64k,
+ * and zx_recv() releases in order under ZX_POOL_COUNT - 1 credits, which
+ * keeps those descriptors apart.
+ */
+static u32 zx_bp_slot(unsigned int slot)
+{
+	unsigned int index = slot & (ZX_POOL_COUNT - 1);
+
+	return (u32)(zx_shared.dma_phys + ZX_POOL_OFFSET + index * ZX_PAGE_SIZE +
+		     ZX_PAYLOAD_OFFSET);
+}
+
+static void zx_bp_prefill(__be32 *ring)
+{
+	unsigned int slot;
+
+	for (slot = 0; slot < ZX_BP_DEPTH; slot++)
+		ring[slot] = cpu_to_be32(zx_bp_slot(slot));
+	zx_flush(ring, ZX_BP_DEPTH * sizeof(*ring));
+}
+
+/*
+ * Hedge against hardware clearing the slots it pops: rewrite the slot of
+ * the next descriptor (identical bytes, so a concurrent pop is harmless).
+ */
+static void zx_bp_refresh(unsigned int slot)
+{
+	slot &= ZX_BP_DEPTH - 1;
+	zx_shared.bp[slot] = cpu_to_be32(zx_bp_slot(slot));
+	zx_flush(&zx_shared.bp[slot], sizeof(*zx_shared.bp));
+	if (zx_shared.vendor_bp) {
+		zx_shared.vendor_bp[slot] = cpu_to_be32(zx_bp_slot(slot));
+		zx_flush(&zx_shared.vendor_bp[slot],
+			 sizeof(*zx_shared.vendor_bp));
+	}
+}
+
+/*
+ * Vendor np_init addresses NP memory at 0xb0xxxxxx, beyond this board's
+ * 512 MiB of DRAM. The interconnect folds that alias onto the same DRAM:
+ * at the vendor console, NP ring 0 (0xb0000000) reads at CPU 0x90000000,
+ * entry 182 holding the 0xb014e600 that RX descriptor 182 carried. Return
+ * the CPU address of an NP address: identity inside DRAM.
+ */
+static u32 zx_np_to_cpu(u32 np)
+{
+	phys_addr_t start = gd->bd->bi_dram[0].start;
+	phys_size_t size = gd->bd->bi_dram[0].size;
+
+	if (!size || (np >= start && np - start < size))
+		return np;
+	return (u32)(start + (np - start) % size);
+}
+
+/*
+ * Find vendor ring 0 (the NP address still in 0x104) at its CPU alias and
+ * keep it when it holds np_init's pointer pattern: entries advancing by a
+ * constant stride. pending (0x88) is the next descriptor hardware writes,
+ * i.e. the slot it pops next.
+ */
+static void zx_bp_locate_vendor(u32 vendor_r0, u32 pending)
+{
+	const char *override = env_get("zx_vendor_ring");
+	__be32 *ring;
+	phys_addr_t page;
+	u32 cpu, stride, v[4], at;
+	unsigned int i;
+
+	zx_shared.vendor_bp = NULL;
+	zx_shared.vendor_bp_phys = 0;
+	cpu = override ? (u32)simple_strtoul(override, NULL, 16)
+		       : zx_np_to_cpu(vendor_r0);
+	/* Like the BMU/SE windows: only memory no later image may overwrite. */
+	for (page = cpu; page < cpu + ZX_BP_DEPTH * sizeof(__be32);
+	     page += ZX_PAGE_SIZE) {
+		if (!lmb_is_reserved_flags(page, LMB_NOOVERWRITE)) {
+			printf("IDM free ring: vendor r0 NP 0x%08x alias CPU 0x%08x is not LMB-reserved; own ring only\n",
+			       vendor_r0, cpu);
+			return;
+		}
+	}
+	ring = (__be32 *)(uintptr_t)cpu;
+	for (i = 0; i < 4; i++)
+		v[i] = be32_to_cpu(ring[i]);
+	stride = v[1] - v[0];
+	at = be32_to_cpu(ring[pending & (ZX_BP_DEPTH - 1)]);
+	if (stride && v[2] == v[1] + stride && v[3] == v[2] + stride &&
+	    !((v[0] ^ vendor_r0) & 0xff000000)) {
+		zx_shared.vendor_bp = ring;
+		zx_shared.vendor_bp_phys = cpu;
+		printf("IDM free ring: vendor r0 NP 0x%08x is CPU 0x%08x: entry0=0x%08x stride=0x%x entry[%u]=0x%08x (pattern 0x%08x)\n",
+		       vendor_r0, cpu, v[0], stride, pending, at,
+		       v[0] + pending * stride);
+		return;
+	}
+	printf("IDM free ring: vendor r0 NP 0x%08x has no pointer pattern at CPU 0x%08x (0x%08x 0x%08x 0x%08x 0x%08x); own ring only\n",
+	       vendor_r0, cpu, v[0], v[1], v[2], v[3]);
+}
+
 static void zx_post_buffer(struct zx_eth_priv *priv, unsigned int index)
 {
-	u32 address = zx_shared.dma_phys + ZX_POOL_OFFSET +
-		      index * ZX_PAGE_SIZE + ZX_PAYLOAD_OFFSET;
-
 	/* Flush+invalidate ownership before DMA may write this payload again. */
 	zx_flush(zx_buffer(priv, index), ZX_PAGE_SIZE - ZX_PAYLOAD_OFFSET);
 	zx_invalidate(zx_buffer(priv, index), ZX_PAGE_SIZE - ZX_PAYLOAD_OFFSET);
-	zx_shared.bp[zx_shared.bp_prod] = cpu_to_be32(address);
-	zx_flush(&zx_shared.bp[zx_shared.bp_prod], sizeof(*zx_shared.bp));
-	zx_shared.bp_prod = (zx_shared.bp_prod + 1) & (ZX_BP_DEPTH - 1);
+	/* Both free rings already offer this buffer (zx_bp_prefill). */
 	zx_shared.posted[index] = true;
 }
 
@@ -1345,6 +1454,8 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	 */
 	vendor_r0 = readl(idm + 0x104);
 	vendor_r1 = readl(idm + 0x108);
+	/* 0x88 counts delivered, unreleased descriptors: the next pop. */
+	zx_bp_locate_vendor(vendor_r0, readl(idm + 0x88));
 	ring1 = vendor_r1;
 	ring2 = readl(idm + 0x118);
 	ring3 = readl(idm + 0x11c);
@@ -1405,12 +1516,16 @@ static void zx_idm_init(struct zx_eth_priv *priv)
 	zx_shared.tx_prod = zx_shared.tx_done & (ZX_TX_DEPTH - 1);
 	writel(zx_shared.dma_phys + ZX_TX_OFFSET, idm + 4);
 	zx_shared.owned = true;
+	/* Every slot must be valid before the first credit: see zx_bp_slot(). */
+	zx_bp_prefill(zx_shared.bp);
+	if (zx_shared.vendor_bp)
+		zx_bp_prefill(zx_shared.vendor_bp);
 	for (i = 0; i < ZX_POOL_COUNT; i++)
 		zx_post_buffer(priv, i);
-	/* Publish the complete BE supply ring before its initial credit count. */
+	/* Publish the complete BE supply rings before the initial credit count. */
 	wmb();
-	writel(ZX_POOL_COUNT, idm + ZX_BP_REFILL);
-	printf("IDM credits: wrote=%u read=0x%08x", ZX_POOL_COUNT,
+	writel(ZX_POOL_COUNT - 1, idm + ZX_BP_REFILL);
+	printf("IDM credits: wrote=%u read=0x%08x", ZX_POOL_COUNT - 1,
 	       readl(idm + ZX_BP_REFILL));
 	mdelay(1);
 	printf(" after 1ms=0x%08x\n", readl(idm + ZX_BP_REFILL));
@@ -1586,9 +1701,9 @@ static void zx_dump(struct zx_eth_priv *priv, const char *when)
 	       readl(idm + ZX_BP_REFILL), readl(idm + 0x104), readl(idm + 0x108),
 	       readl(idm + 0x10c), readl(idm + 0x110), readl(idm + 0x118),
 	       readl(idm + 0x11c), readl(idm + 0x408), readl(idm + 0x40c));
-	printf("  drv: dma=0x%08llx rx_cons0=0x%04x bp_prod=0x%04x tx_prod=0x%04x tx_done=0x%04x held=%d owned=%u gated=%u posted=%u/%u\n",
+	printf("  drv: dma=0x%08llx rx_cons0=0x%04x vendor_bp=0x%08x tx_prod=0x%04x tx_done=0x%04x held=%d owned=%u gated=%u posted=%u/%u\n",
 	       (unsigned long long)zx_shared.dma_phys, zx_shared.rx_cons[0],
-	       zx_shared.bp_prod, zx_shared.tx_prod, zx_shared.tx_done,
+	       zx_shared.vendor_bp_phys, zx_shared.tx_prod, zx_shared.tx_done,
 	       zx_shared.held_buf, zx_shared.owned ? 1 : 0,
 	       zx_shared.gated ? 1 : 0, posted, ZX_POOL_COUNT);
 	printf("  drv-rings: r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x r4=0x%08x (zx_free_rings=%u)\n",
@@ -1622,8 +1737,23 @@ static void zx_dump(struct zx_eth_priv *priv, const char *when)
 		for (i = 0; i < ZX_BP_DEPTH; i++)
 			if (zx_shared.bp[i])
 				nonzero++;
-		printf("\n  bp-ring: nonzero=%u/%u prod=%u\n", nonzero, ZX_BP_DEPTH,
-		       zx_shared.bp_prod);
+		printf("\n  bp-ring: nonzero=%u/%u (slot s offers buffer s%%%u)\n",
+		       nonzero, ZX_BP_DEPTH, ZX_POOL_COUNT);
+	}
+	if (zx_shared.vendor_bp) {
+		u32 pending = readl(idm + ZX_RX_RELEASE);
+
+		printf("  vendor-bp[0..7]:");
+		for (i = 0; i < 8; i++)
+			printf(" 0x%08x",
+			       be32_to_cpu(zx_shared.vendor_bp[i]));
+		printf("\n  vendor-bp[%u..%u]:", pending & (ZX_BP_DEPTH - 1),
+		       (pending + 3) & (ZX_BP_DEPTH - 1));
+		for (i = 0; i < 4; i++)
+			printf(" 0x%08x",
+			       be32_to_cpu(zx_shared.vendor_bp[(pending + i) &
+								       (ZX_BP_DEPTH - 1)]));
+		printf("\n");
 	}
 	/*
 	 * Descriptor-driven view of every RX ring. zx_recv() used to gate on the
@@ -2030,6 +2160,7 @@ static int zx_release(struct zx_eth_priv *priv)
 	wmb();
 	writel(1 | (queue << 12), priv->base + ZX_IDM + ZX_RX_RELEASE);
 	zx_post_buffer(priv, index);
+	zx_bp_refresh(zx_shared.rx_cons[queue]);
 	/* Publish the recycled BE supply slot before making it available. */
 	wmb();
 	writel(1, priv->base + ZX_IDM + ZX_BP_REFILL);
@@ -2066,6 +2197,42 @@ static bool zx_rx_resync(struct zx_eth_priv *priv, unsigned int queue)
 		return true;
 	}
 	return false;
+}
+
+/*
+ * Called before zx_fault() gates IDM ACLK: once the clock is off, IDM
+ * registers can no longer be read, not even from the console.
+ */
+static void zx_rx_desc_info(struct zx_eth_priv *priv, unsigned int queue)
+{
+	struct zx_desc *desc = zx_shared.rx + queue * ZX_RX_DEPTH +
+			       zx_shared.rx_cons[queue];
+	void __iomem *idm = priv->base + ZX_IDM;
+	u32 pending = readl(idm + ZX_RX_RELEASE);
+	u32 address = le32_to_cpu(desc->address);
+	u32 slot = pending & (ZX_BP_DEPTH - 1);
+	unsigned int i;
+
+	printf("RX desc q=%u idx=%u: addr=0x%08x lf=0x%08x m0=0x%08x m1=0x%08x m2=0x%08x m3=0x%08x m4=0x%08x m5=0x%08x\n",
+	       queue, zx_shared.rx_cons[queue], address,
+	       le32_to_cpu(desc->length_flags), le32_to_cpu(desc->metadata[0]),
+	       le32_to_cpu(desc->metadata[1]), le32_to_cpu(desc->metadata[2]),
+	       le32_to_cpu(desc->metadata[3]), le32_to_cpu(desc->metadata[4]),
+	       le32_to_cpu(desc->metadata[5]));
+	printf("RX idm: 0x88=0x%08x 0x8c=0x%08x 0x90=0x%08x 0xc4=0x%08x 0x100=0x%08x 0x104=0x%08x\n",
+	       readl(idm + 0x88), readl(idm + 0x8c), readl(idm + 0x90),
+	       readl(idm + 0xc4), readl(idm + ZX_BP_REFILL), readl(idm + 0x104));
+	printf("RX free rings at slot %u: own=0x%08x vendor=0x%08x\n", slot,
+	       be32_to_cpu(zx_shared.bp[slot]),
+	       zx_shared.vendor_bp ? be32_to_cpu(zx_shared.vendor_bp[slot]) : 0);
+	if (address) {
+		const u8 *frame = (const u8 *)(uintptr_t)zx_np_to_cpu(address);
+
+		printf("RX frame at CPU 0x%08x:", zx_np_to_cpu(address));
+		for (i = 0; i < 16; i++)
+			printf(" %02x", frame[i]);
+		printf("\n");
+	}
 }
 
 static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
@@ -2125,14 +2292,21 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		rmb();
 		word = le32_to_cpu(READ_ONCE(desc->length_flags));
 		if (address < zx_shared.dma_phys + ZX_POOL_OFFSET +
-			       ZX_PAYLOAD_OFFSET)
+			       ZX_PAYLOAD_OFFSET) {
+			zx_rx_desc_info(priv, queue);
 			return zx_fault(priv, "RX address outside owned pool");
+		}
 		offset = address - (zx_shared.dma_phys + ZX_POOL_OFFSET +
 				    ZX_PAYLOAD_OFFSET);
 		index = offset / ZX_PAGE_SIZE;
-		if (offset % ZX_PAGE_SIZE || index >= ZX_POOL_COUNT ||
-		    !zx_shared.posted[index])
-			return zx_fault(priv, "RX address unknown or already delivered");
+		if (offset % ZX_PAGE_SIZE || index >= ZX_POOL_COUNT) {
+			zx_rx_desc_info(priv, queue);
+			return zx_fault(priv, "RX address outside owned pool");
+		}
+		if (!zx_shared.posted[index]) {
+			zx_rx_desc_info(priv, queue);
+			return zx_fault(priv, "RX address already delivered");
+		}
 		zx_shared.posted[index] = false;
 		zx_shared.held_buf = index;
 		zx_shared.held_queue = queue;
@@ -2158,8 +2332,9 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 			static unsigned int oks;
 
 			if (oks++ < 8)
-				printf("RX ok len=%d port=%u q=%u\n", length,
-				       (word >> 16) & 0x3f, queue);
+				printf("RX ok len=%d port=%u q=%u idx=%u buf=%u\n", length,
+				       (word >> 16) & 0x3f, queue,
+				       zx_shared.rx_cons[queue], index);
 		}
 		*packetp = zx_buffer(priv, index);
 		return length;

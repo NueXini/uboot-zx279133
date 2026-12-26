@@ -43,6 +43,15 @@
 			reg = <0 0x89000000 0 0x1000000>;
 		};
 		/*
+		 * Vendor np_init puts the NP window (idm_ddr_base 0xb0000000, beyond
+		 * this 512 MiB DRAM) here: the interconnect folds the alias onto the
+		 * same DRAM. The LAN driver takes over its free ring 0 at 0x90000000
+		 * (zx_bp_locate_vendor), so keep the window out of later images.
+		 */
+		vendor-idm@90000000 {
+			reg = <0 0x90000000 0 0x1000000>;
+		};
+		/*
 		 * Vendor U-Boot reserves this 32 MiB (bdinfo lmb reserved.reg[0]).
 		 * Its purpose is not known yet; keep it out of Linux rather than
 		 * hand memory that some other agent may still use.
