@@ -150,8 +150,10 @@ ZX279133: PSCI v1.0 above us
 
 - `SYSRESET_PSCI` 不可用——从 EL3 发 SMC 会落回我们自己的 EL3 向量表。已从板级
   配置中去掉，改为 `SYSRESET_ZX279133`：SoC 没有可一步写入的复位寄存器，
-  `reset` 通过 WDT0 超时实现（见「已接入的路径」）。该路径只经过静态检查，
-  尚未在硬件上验证；首次试 `reset` 前请确保可断电。
+  `reset` 通过 WDT0 超时实现（见「已接入的路径」）。该路径已在 P2-B 恢复验证中
+  实测通过（串口打印 `reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)`，
+  随后原厂 U-Boot 冷启动并再次进入 ZWRT），见
+  [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)；十轮冷启动循环暂缓。
 - 双 A53 的 SMP 走 PSCI，已实测确认。原厂 Linux：`grep -c processor
   /proc/cpuinfo` = `2`，`psci: PSCIv1.0 detected in firmware.` / `Using standard
   PSCI v0.2 function IDs` / `Trusted OS migration not required`，
@@ -215,10 +217,12 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配。本阶段 U-Boot 驱�
 5. P0-D 该轮全部只读 NAND / RAM-only，未写 flash、未 `saveenv`；P2-B 已完成持久写入
    （见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)）。
 
-注意：`reset` 现在走 WDT0 超时（约 1 s 后掉电重启），但**这条路径仍未在硬件上
-逐项验证**；若 `reset` 没反应，说明 WDT0 的时钟 gate 或复位路由与本假设不符，
-串口会打印 `watchdog never became ready` 或 `did not reset the SoC`。原厂 `saveenv`
-可用，但会改写 NAND 环境区，**不要使用**。
+注意：`reset` 走 WDT0 超时（约 1 s 后掉电重启），已在 P2-B 恢复验证中实测通过
+（`reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)`，随后原厂 U-Boot
+冷启动并回到 ZWRT；见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)）；
+十轮冷启动循环暂缓。若后续换板出现 `reset` 无反应，串口会打印
+`watchdog never became ready` 或 `did not reset the SoC`，说明 WDT0 的时钟 gate
+或复位路由与假设不符。原厂 `saveenv` 可用，但会改写 NAND 环境区，**不要使用**。
 
 标准 `go` 的 cache/MMU 交接语义与 Linux 启动接口不同，原厂也没有该命令，
 不作为本移植验证入口。RAM-only 入口已在单台机器上验证；完整替换首级引导

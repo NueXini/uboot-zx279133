@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | P0-A 原厂取证 | 完成 | `help`/`printenv`/`bdinfo`/启动日志、槽头布局（首页相同、均为原厂镜像）、Linux 侧三项（PSCI 客户端且双核已起、32 MiB 仍为裸 reserved、WDT 被原厂内核接管且 2048 Hz）均已取到，见 [取证清单](docs/SK-D840N/sk-d840n-p0a-capture.md) |
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
-| P0-C RAM 基础验证 | Step 1–6 通过，十轮循环待做 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 具体路径无日志证据，WDT0 超时路径仍属未验证；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md) |
+| P0-C RAM 基础验证 | Step 1–6 与 WDT0 reset 通过，十轮循环暂缓 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 走 WDT0 超时的路径已在 P2-B 恢复验证中实测（`reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)` 后原厂冷启动），十轮冷启动循环暂缓；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md) |
 | P0-D 只读启动 ZWRT | 完成（单台实测） | `05c2cd6`：`mtd list` 正常；`zxboot` 只读 `kernel1`、跳坏块、校验 ZTE 头与纯 FIT 哈希后启动原厂 Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。P0-D 时 `kernel1` 仍是原厂镜像；P2-B 写入后已由 `zxboot` 启动 ZWRT 正式系统。见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
 | P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
 | P1-B 最小有线网络 | 完成（单台实测） | `bf821e89`：LAN2 千兆 DHCP/TFTP 与 ping 闭环验证通过，见 P2-A 结果日志 |
@@ -250,7 +250,7 @@ P0-D、P2-A 与 P2-B 已完成（见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p
 
 后续可选方向：
 - P3 完整首级替换准入评估：先查 BootROM 接受的头/加载地址/校验规则、DDR 训练与 PLL/复位、EL3/PSCI/SLAVECPU、独立恢复手段，再决定是否推进；评估前不写 `boot` 分区。
-- P0-C 收尾：`reset` 路径取证（`setenv log_level 7` + `reset`）与十轮冷启动循环。
+- P0-C 收尾（可选）：十轮冷启动循环；`reset` WDT0 路径已由 P2-B 实测验证，仅剩重复稳定性样本待补。
 - P1-A 注入测试：`nanddev_isbad_checked()` 失败传播与 `zxboot` 头/FIT 解析。
 - 残留回归：GigaDevice `GD5F2GM7UExxG` 颗粒 READID + reset 冒烟已按用户决定跳过。
 
