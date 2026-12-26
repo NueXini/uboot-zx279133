@@ -253,6 +253,8 @@ struct zx_eth_shared {
 	int held_queue;
 	int held_len;
 	struct udevice *held_dev;
+	/* Descriptor from vendor np_init's pool outside our own buffers. */
+	u8 *held_foreign;
 	u8 cursor;
 	u32 running_mask;
 	u32 flags;
@@ -2145,7 +2147,7 @@ static int zx_release(struct zx_eth_priv *priv)
 	unsigned int index = zx_shared.held_buf;
 	struct zx_desc *desc;
 
-	if (zx_shared.held_buf < 0)
+	if (zx_shared.held_buf < 0 && !zx_shared.held_foreign)
 		return -EINVAL;
 	desc = zx_shared.rx + queue * ZX_RX_DEPTH + zx_shared.rx_cons[queue];
 	/*
@@ -2159,14 +2161,39 @@ static int zx_release(struct zx_eth_priv *priv)
 	/* Make the ready clear visible before hardware can reuse the ring slot. */
 	wmb();
 	writel(1 | (queue << 12), priv->base + ZX_IDM + ZX_RX_RELEASE);
-	zx_post_buffer(priv, index);
+	if (!zx_shared.held_foreign)
+		zx_post_buffer(priv, index);
 	zx_bp_refresh(zx_shared.rx_cons[queue]);
 	/* Publish the recycled BE supply slot before making it available. */
 	wmb();
 	writel(1, priv->base + ZX_IDM + ZX_BP_REFILL);
 	zx_shared.held_buf = -1;
+	zx_shared.held_foreign = NULL;
 	zx_shared.held_dev = NULL;
 	return 0;
+}
+
+/*
+ * Vendor np_init's own buffer pool: 4096 x 0x900 bytes at NP 0xb00e8000,
+ * offered by ring 0 slot s as 0xb00e8000 + s * 0x900. Slots the hardware
+ * prefetched before the ring was refilled keep popping those addresses
+ * (zx_bp_locate_vendor), so accept a descriptor whose address maps into
+ * the reserved NP window mapped device-nGnRnE by init.c (0x90000000).
+ */
+#define ZX_VENDOR_NP_WINDOW	0x90000000
+#define ZX_VENDOR_NP_SIZE	0x01000000
+static bool zx_vendor_pkt(u32 address, u8 **pktp)
+{
+	u32 cpu;
+
+	if (address & 0x3)
+		return false;
+	cpu = zx_np_to_cpu(address);
+	if (cpu < ZX_VENDOR_NP_WINDOW ||
+	    cpu + ZX_FRAME_MAX > ZX_VENDOR_NP_WINDOW + ZX_VENDOR_NP_SIZE)
+		return false;
+	*pktp = (u8 *)(uintptr_t)cpu;
+	return true;
 }
 
 /*
@@ -2243,7 +2270,7 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 	*packetp = NULL;
 	if (!priv->running || zx_shared.fault)
 		return -ENETDOWN;
-	if (zx_shared.held_buf >= 0)
+	if (zx_shared.held_buf >= 0 || zx_shared.held_foreign)
 		return -EBUSY;
 	{
 		static unsigned int polls;
@@ -2263,6 +2290,8 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		unsigned int queue = zx_shared.cursor++ % ZX_CPU_RX_QUEUES;
 		unsigned int index;
 		u16 count = zx_rx_count(priv, queue);
+		u8 *pkt;
+		bool foreign = false;
 		int length;
 
 		if (count > ZX_RX_DEPTH) {
@@ -2291,24 +2320,28 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 		/* Acquire length/metadata only after observing the nonzero address. */
 		rmb();
 		word = le32_to_cpu(READ_ONCE(desc->length_flags));
-		if (address < zx_shared.dma_phys + ZX_POOL_OFFSET +
-			       ZX_PAYLOAD_OFFSET) {
-			zx_rx_desc_info(priv, queue);
-			return zx_fault(priv, "RX address outside owned pool");
-		}
 		offset = address - (zx_shared.dma_phys + ZX_POOL_OFFSET +
 				    ZX_PAYLOAD_OFFSET);
 		index = offset / ZX_PAGE_SIZE;
-		if (offset % ZX_PAGE_SIZE || index >= ZX_POOL_COUNT) {
-			zx_rx_desc_info(priv, queue);
-			return zx_fault(priv, "RX address outside owned pool");
+		if (address < zx_shared.dma_phys + ZX_POOL_OFFSET +
+			       ZX_PAYLOAD_OFFSET ||
+		    offset % ZX_PAGE_SIZE || index >= ZX_POOL_COUNT) {
+			if (!zx_vendor_pkt(address, &pkt)) {
+				zx_rx_desc_info(priv, queue);
+				return zx_fault(priv, "RX address outside owned pool");
+			}
+			foreign = true;
+			index = 0;
+		} else {
+			pkt = zx_buffer(priv, index);
+			if (!zx_shared.posted[index]) {
+				zx_rx_desc_info(priv, queue);
+				return zx_fault(priv, "RX address already delivered");
+			}
+			zx_shared.posted[index] = false;
 		}
-		if (!zx_shared.posted[index]) {
-			zx_rx_desc_info(priv, queue);
-			return zx_fault(priv, "RX address already delivered");
-		}
-		zx_shared.posted[index] = false;
-		zx_shared.held_buf = index;
+		zx_shared.held_buf = foreign ? -1 : (int)index;
+		zx_shared.held_foreign = foreign ? pkt : NULL;
 		zx_shared.held_queue = queue;
 		length = word & GENMASK(13, 0);
 		zx_shared.held_len = length;
@@ -2325,18 +2358,21 @@ static int zx_recv(struct udevice *dev, int flags, uchar **packetp)
 			continue;
 		}
 		zx_shared.held_dev = dev;
-		zx_invalidate(zx_buffer(priv, index), length);
+		if (!foreign)
+			zx_invalidate(pkt, length);
 		/* Finish ownership transfer before exposing bytes to the network stack. */
 		rmb();
 		{
 			static unsigned int oks;
 
 			if (oks++ < 8)
-				printf("RX ok len=%d port=%u q=%u idx=%u buf=%u\n", length,
+				printf("RX ok len=%d port=%u q=%u idx=%u buf=%s%u\n", length,
 				       (word >> 16) & 0x3f, queue,
-				       zx_shared.rx_cons[queue], index);
+				       zx_shared.rx_cons[queue],
+				       foreign ? "vendor:" : "",
+				       foreign ? zx_np_to_cpu(address) : index);
 		}
-		*packetp = zx_buffer(priv, index);
+		*packetp = pkt;
 		return length;
 	}
 	return -EAGAIN;
@@ -2348,8 +2384,10 @@ static int zx_free_pkt(struct udevice *dev, uchar *packet, int length)
 
 	if (!priv->running || zx_shared.fault)
 		return -ENETDOWN;
-	if (zx_shared.held_buf < 0 || zx_shared.held_dev != dev ||
-	    packet != zx_buffer(priv, zx_shared.held_buf) ||
+	if ((zx_shared.held_buf < 0 && !zx_shared.held_foreign) ||
+	    zx_shared.held_dev != dev ||
+	    packet != (zx_shared.held_foreign ? zx_shared.held_foreign :
+		       zx_buffer(priv, zx_shared.held_buf)) ||
 	    length != zx_shared.held_len)
 		return -EINVAL;
 	return zx_release(priv);
@@ -2370,7 +2408,8 @@ static void zx_stop(struct udevice *dev)
 	zx_smac_down(priv);
 	if (zx_shared.flags & ZX_FLAG_DEBUG)
 		zx_dump(priv, "pre-stop");
-	if (zx_shared.held_buf >= 0 && zx_shared.held_dev == dev)
+	if ((zx_shared.held_buf >= 0 || zx_shared.held_foreign) &&
+	    zx_shared.held_dev == dev)
 		zx_release(priv);
 	if (zx_tx_wait(priv)) {
 		priv->running = false;
