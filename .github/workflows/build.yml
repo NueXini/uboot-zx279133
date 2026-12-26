@@ -147,7 +147,8 @@ jobs:
           set -euo pipefail
           mkdir -p sandbox-out
           make O=sandbox-out sandbox_defconfig
-          ./scripts/config --file sandbox-out/.config --disable EFI_LOADER
+          ./scripts/config --file sandbox-out/.config \
+            --disable EFI_CAPSULE_AUTHENTICATE --disable EFI_TCG2_PROTOCOL
           make O=sandbox-out olddefconfig
           make O=sandbox-out -j4
           grep -qx CONFIG_UT_LU445182=y sandbox-out/.config
