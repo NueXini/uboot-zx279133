@@ -36,6 +36,20 @@ static struct mm_region zx279133_mem_map[] = {
 		.size = SZ_32M,
 		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
 			 PTE_BLOCK_NON_SHARE | PTE_BLOCK_PXN | PTE_BLOCK_UXN,
+	}, {
+		/*
+		 * Vendor np_init's NP window (idm_ddr_base 0xb0000000, beyond
+		 * this 512 MiB DRAM) folds onto CPU DRAM at 0x90000000. The LAN
+		 * driver reads and refills the vendor free ring 0 through that
+		 * CPU alias (drivers/net/zx279133_eth.c zx_bp_locate_vendor and
+		 * zx_bp_refresh), so map it non-cacheable device memory; the
+		 * pages themselves are DRAM the vendor BMU also writes.
+		 */
+		.virt = 0x90000000UL,
+		.phys = 0x90000000UL,
+		.size = SZ_16M,
+		.attrs = PTE_BLOCK_MEMTYPE(MT_DEVICE_NGNRNE) |
+			 PTE_BLOCK_NON_SHARE | PTE_BLOCK_PXN | PTE_BLOCK_UXN,
 	}, { }
 };
 
