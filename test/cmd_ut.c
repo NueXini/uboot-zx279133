@@ -64,6 +64,7 @@ SUITE_DECL(hush);
 SUITE_DECL(lib);
 SUITE_DECL(loadm);
 SUITE_DECL(log);
+SUITE_DECL(zx279133);
 SUITE_DECL(mbr);
 SUITE_DECL(measurement);
 SUITE_DECL(mem);
@@ -91,6 +92,7 @@ static struct suite suites[] = {
 	SUITE(lib, "library functions"),
 	SUITE(loadm, "loadm command parameters and loading memory blob"),
 	SUITE(log, "logging functions"),
+	SUITE(zx279133, "SK-D840N zxboot parser and MTD error propagation"),
 	SUITE(mbr, "mbr command"),
 	SUITE(measurement, "TPM-based measured boot"),
 	SUITE(mem, "memory-related commands"),

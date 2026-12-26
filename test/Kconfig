@@ -77,6 +77,16 @@ config UT_LIB_RSA
 
 endif  # UT_LIB
 
+config UT_LU445182
+	bool "Unit tests for SK-D840N zxboot parsing and MTD errors"
+	depends on SANDBOX && MTD && CMD_MTD && FIT
+	default y if SANDBOX
+	select MTD_NAND_CORE
+	help
+	  Exercises the SK-D840N kernel slot parser, NAND bad-block error
+	  propagation, MTD partition scanning and mtd command error paths
+	  in the sandbox.
+
 config UT_BOOTSTD
 	bool "Unit tests for standard boot"
 	depends on BOOTSTD && SANDBOX

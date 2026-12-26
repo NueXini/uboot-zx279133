@@ -39,6 +39,7 @@ obj-$(CONFIG_UT_TIME) += time.o
 obj-$(CONFIG_$(PHASE_)UT_UNICODE) += unicode.o
 obj-$(CONFIG_UTHREAD) += uthread.o
 obj-$(CONFIG_LIB_UUID) += uuid.o
+obj-$(CONFIG_UT_LU445182) += zx279133.o zx279133_parse.o
 else
 obj-$(CONFIG_SANDBOX) += kconfig_spl.o
 endif
