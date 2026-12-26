@@ -43,6 +43,7 @@ struct zx_rescue_payload {
 	size_t kernel_size;
 	const void *fdt;
 	size_t fdt_size;
+	void *fdt_alloc;
 	const void *ramdisk;
 	size_t ramdisk_size;
 	u8 compression;
@@ -162,6 +163,24 @@ static int zx_rescue_check(const void *fit, ulong size,
 			       &payload->fdt, &payload->fdt_size);
 	if (node < 0)
 		return node;
+
+	/* libfdt requires the blob itself to be 8-byte aligned; FIT pads the
+	 * fdt data property to only 4 bytes, so copy misaligned blobs. */
+	if (!IS_ALIGNED((uintptr_t)payload->fdt, 8)) {
+		const void *src = payload->fdt;
+		void *raw = malloc(payload->fdt_size + 8);
+		void *aligned;
+
+		if (!raw) {
+			printf("zxrescue: no memory for aligned FDT (%lu bytes)\n",
+			       (unsigned long)payload->fdt_size);
+			return -ENOMEM;
+		}
+		aligned = (void *)ALIGN((uintptr_t)raw, 8);
+		memcpy(aligned, src, payload->fdt_size);
+		payload->fdt_alloc = raw;
+		payload->fdt = aligned;
+	}
 	if (fit_image_get_comp(fit, node, &comp) || comp != IH_COMP_NONE ||
 	    payload->fdt_size < sizeof(struct fdt_header) ||
 	    fdt_check_full(payload->fdt, payload->fdt_size) ||
@@ -382,6 +401,8 @@ release_fit:
 			ret = -EIO;
 	}
 unmap:
+	if (payload.fdt_alloc)
+		free(payload.fdt_alloc);
 	unmap_sysmem(fit);
 #if IS_ENABLED(CONFIG_CMD_HTTPD)
 	if (network_dev) {
