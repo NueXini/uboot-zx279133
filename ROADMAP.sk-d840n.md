@@ -16,7 +16,7 @@
 | P0-B 构建验证 | 静态部分完成 | GitHub Actions 与构建记录已核对：尺寸、段范围、Image 头、FIT 结构，见 [构建记录](docs/SK-D840N/sk-d840n-p0b-build.md)；运行期占用与入口属 P0-C |
 | P0-C RAM 基础验证 | Step 1–6 与 WDT0 reset 通过，十轮循环暂缓 | run 1 已从 `0x84000000` 启动并出现 `SK-D840N> `，横幅/DRAM/设备模型/串口/`printenv`/`dm tree`/`bdinfo`/`reset` 均正常；`reset` 后完整回到原厂 U-Boot 2021.01 并拉起 Linux；lmb 只允许低 95 MiB（`[0x80000000,0x85F6DF20)`，`arch/arm/mach-zx279133/init.c:14` 故意限 128 MiB）；默认环境导入失败已定根因并修复（`.env` 用 `#` 写注释导致空变量名，`.env` 里 9 个变量全部丢）；`reset` 走 WDT0 超时的路径已在 P2-B 恢复验证中实测（`reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)` 后原厂冷启动），十轮冷启动循环暂缓；**PSCI 策略已定案且已上板实测**：提供者是原厂 U-Boot 自身（EL3），run 4 实测我们自己跑在 `EL1`、`PSCI v1.0 above us`（双核可用），见 [PSCI 策略](docs/SK-D840N/sk-d840n-psci-strategy.md) |
 | P0-D 只读启动 ZWRT | 完成（单台实测） | `05c2cd6`：`mtd list` 正常；`zxboot` 只读 `kernel1`、跳坏块、校验 ZTE 头与纯 FIT 哈希后启动原厂 Linux 4.19.136+（`CPU1: Jump to linux kernel entry`、PSCI v1.0）。P0-D 时 `kernel1` 仍是原厂镜像；P2-B 写入后已由 `zxboot` 启动 ZWRT 正式系统。见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
-| P1-A 异常处理与测试 | 代码完成，测试缺失 | 坏块标记错误传播已改并审阅；尚未建立注入测试 |
+| P1-A 异常处理与测试 | 完成 | 坏块标记错误传播修复已由 sandbox 注入测试覆盖；`zxboot` 槽头/FIT 解析拆为 `zxboot_parse.c` 并以真实 C 实现运行 13 个 `zx279133` 用例，已接入 CI（run `51964154973` 全绿），见 [P1-A 测试记录](docs/SK-D840N/sk-d840n-p1a-tests.md) |
 | P1-B 最小有线网络 | 完成（单台实测） | `bf821e89`：LAN2 千兆 DHCP/TFTP 与 ping 闭环验证通过，见 P2-A 结果日志 |
 | P2-A RAM-only 救援通道 | 完成（单台实测） | `05c2cd6`：`httpd` 上传官方 15.5 MB initramfs FIT 成功启动 Linux 7.3.8（双核 / PSCI v1.0，`/proc/cpuinfo` 2 条）；`zxrescue` 负向样例 `-8`/`-22`/`-74` 正常返回，YMODEM 传官方 15.5 MB FIT 成功（`Recovery FIT validated; starting Linux from RAM...`）。修复 FIT 内嵌 FDT 8 字节对齐问题；未写 NAND、未 `saveenv`。见 [结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
 | P2-B 持久安装 ZWRT | 完成（单台实测） | 从 RAM initramfs 执行 `sysupgrade -n` 写入 `kernel1` + 196 MiB 共享 UBI；重启由原厂 `zxboot` 自动落到 `kernel1` 启动 ZWRT 7.3.8（squashfs + UBIFS）。写前查明 env 位于 `boot` 分区 `0x180000–0x1e0000` 并备份全部 15 个分区文件；写后只读分区 `mtd3–mtd7` 哈希不变，`boot` 仅原厂自身 saveenv 重写 env 扇区（变量值未改）；原厂 `=>` 与二级 U-Boot 恢复入口复测通过。见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md) |
@@ -123,7 +123,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 
 ## P1-A：优先修复已知的异常传播缺口
 
-**状态：核心修复已完成，测试仍未建立。**
+**状态：核心修复与沙箱注入测试均已完成，CI 持续验证。** 测试与 CI 记录见 [P1-A 测试记录](docs/SK-D840N/sk-d840n-p1a-tests.md)。
 
 改动落在五处：`spinand_isbad()` 返回 `int` 并传播两次 `spinand_read_page()` 的错误
 （非负返回值视为成功，它可能是纠错位数）；`include/linux/mtd/nand.h` 的 `isbad`
@@ -133,7 +133,7 @@ P0-A 与 P0-B 可以并行收集证据；P0-C 需要二者具备可执行方案�
 `>0` 的坏块，并在首次失败时打一条警告后停止扫描；`cmd/mtd.c` 六个 `mtd_block_isbad()`
 调用点全部把负值当硬错误处理（`mtd erase` 原本就正确，未改）。
 
-下面保留原任务描述，作为后续测试工作的范围。
+测试已落地：`zxboot` 解析抽到 `board/zte/sk-d840n/zxboot_parse.c`，`test/lib/zx279133.c` 的 13 个 `CONFIG_UT_LU445182` 用例在 sandbox 直接调用真实实现，覆盖下表全部槽头/FIT/MTD 读取/坏块与命令错误场景；CI `sandbox P1-A tests` 构建 sandbox 并执行 `ut zx279133`（run `51964154973` 通过，两个 ARM defconfig 同时通过）。下面保留原任务描述作为背景与验收对照。
 
 当前源码审查已经发现一个继承问题：坏块标记读取失败可能变成缓存的坏块判断。后续应把“读取失败”与“已成功读取到坏标记”分开，并贯穿注册扫描和启动读取路径验证。
 
@@ -251,7 +251,6 @@ P0-D、P2-A 与 P2-B 已完成（见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p
 后续可选方向：
 - P3 完整首级替换准入评估：先查 BootROM 接受的头/加载地址/校验规则、DDR 训练与 PLL/复位、EL3/PSCI/SLAVECPU、独立恢复手段，再决定是否推进；评估前不写 `boot` 分区。
 - P0-C 收尾（可选）：十轮冷启动循环；`reset` WDT0 路径已由 P2-B 实测验证，仅剩重复稳定性样本待补。
-- P1-A 注入测试：`nanddev_isbad_checked()` 失败传播与 `zxboot` 头/FIT 解析。
 - 残留回归：GigaDevice `GD5F2GM7UExxG` 颗粒 READID + reset 冒烟已按用户决定跳过。
 
 原厂 Linux 侧剩下的唯一未解项是 `[0x91000000,0x93000000)` 32 MiB 的

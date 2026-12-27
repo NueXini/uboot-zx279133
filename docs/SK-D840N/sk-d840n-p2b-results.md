@@ -127,5 +127,5 @@ Starting kernel ...
 
 - 本轮未做任何 git commit/push。
 - 未写 `boot` 引导本体、未换原厂 U-Boot；P3 完整首级替换仍待单独评估 DDR/EL3/安全启动/SLAVECPU。
-- P0-C 十轮冷启动循环暂缓（`reset` WDT0 路径已在恢复验证中实测）、P1-A 注入测试仍暂缓，后续按需另开 issue。
+- P0-C 十轮冷启动循环暂缓（`reset` WDT0 路径已在恢复验证中实测）；P1-A 注入测试后续已完成并接入 CI，见 [P1-A 测试记录](sk-d840n-p1a-tests.md)。
 - ZWRT 实机业务功能（LAN/WAN/Wi-Fi/PON 等）另按系统验收推进。

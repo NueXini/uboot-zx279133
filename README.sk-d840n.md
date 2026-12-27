@@ -32,8 +32,12 @@ boot 分区。
 - SK-D840N 十四个厂商固定分区，均设为只读；环境变量仅在 RAM 中。
 - `zxboot`：跳坏块读取 `kernel1`，使用 NAND core 的 on-die ECC，验证厂商头
   magic、头 CRC32、长度和 FIT CRC32，只接受载荷内嵌的 FIT，再调用
-  `bootm ...#conf@133`。
+  `bootm ...#conf@133`。槽头/FIT 解析已拆到 `zxboot_parse.c`，
+  13 个真实实现的沙箱注入用例由 CI 的 `sandbox P1-A tests` 执行，见
+  [P1-A 测试记录](docs/SK-D840N/sk-d840n-p1a-tests.md)。
 - 补齐 UNIM UM19A1HISW（`b0:24`）和 FMSH FM25S02A（`a1:e5`）识别及 ECC/OOB。
+- 坏块标记读取错误不再被布尔化吞掉：SPI-NAND、NAND core、分区扫描和 `mtd`
+  命令均区分读取失败与坏块结论，已由沙箱注入测试覆盖。
 - 系统复位走 WDT0：`drivers/sysreset/sysreset_ZX279133.c` 打开 LSP1 的两个 WDT0
   时钟 gate 与 TOPCRM 里的复位路由，在 `reset` 时给 WDT0 装 1 s 超时并等待过期；
   平时不启计数器。寄存器与 key 前缀取自 ZWRT 的 140 watchdog 补丁；计数时钟按

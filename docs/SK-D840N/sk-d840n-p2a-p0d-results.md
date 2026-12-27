@@ -70,5 +70,6 @@ libfdt 的 `fdt_ro_probe_()` 要求 FDT blob 地址 8 字节对齐，因此 `fdt
 ## 未做 / 后续
 
 - 残留回归：GigaDevice `GD5F2GM7UExxG` 颗粒 READID + reset 冒烟按用户决定不做（不回归）。
-- 十轮冷启动循环、P1-A 注入测试：暂缓，后续如需要另开 issue 跟踪。
+- 十轮冷启动循环：暂缓，后续如需要另开 issue 跟踪。
+- P1-A 注入测试：后续已完成并接入 CI，见 [P1-A 测试记录](sk-d840n-p1a-tests.md)。
 - 下一阶段：P2-B（原厂 U-Boot + RAM initramfs 安装 ZWRT 正式系统到 `kernel1` + 共享 UBI）。
