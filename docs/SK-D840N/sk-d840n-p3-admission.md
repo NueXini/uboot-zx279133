@@ -159,7 +159,7 @@ U-Boot 2021.01-svn308776 ...
 | 当前 RAM 链式路径实测级别 | **EL1**，且原厂 EL3 monitor 在下方服务：`ZX279133: started at EL1` → `probing PSCI_VERSION via SMC` → `PSCI v1.0 above us`（run 4，2026-12-04） | **已确认** |
 | PSCI 提供者 | 原厂第二阶段 U-Boot 自身（`el=3`），非独立 ATF/BL31；全盘无 BL31 | **已确认** |
 | 替换后谁提供 PSCI | 只能自研：`CONFIG_ARMV8_PSCI` 或自研 EL3 处理器；无 monitor 时现有 `ft_board_setup()` 会把 Linux DT 降为单核（删 `/psci`、`cpu@1` 置 `disabled`） | **已确认**（降级行为）/ **未知**（EL3 实现） |
-| CPU1 释放路径 | 原厂走 `SLAVECPU`，把 CPU1 释放到 SRAM `0x00211A8C`；**写 TOPCRM 的具体寄存器序列未取证** | **未知**（需反汇编） |
+| CPU1 释放路径 | 原厂 PSCI `CPU_ON` 代码在第二阶段 `0x8806b138–0x8806c0e0`：入口寄存器 `0x204000 + 8*cpu` 写 SRAM 跳板 `0x00211A8C`，per-cpu 表在 `0x8806c058`（步长 `0x220`），`sev` 释放；**跳板 `0x00211A8C` 内容与逐寄存器细节未取证** | 部分已确认（见 §5.7）/ **未知**（跳板） |
 | `psci_system_reset()` | 预期复用 WDT0 超时常量（与 `SYSRESET_ZX279133` 同源），未在 EL3 路径验证 | **推测** |
 | Linux DT / PSCI / 双核 / reset 的预期行为 | EL3 无 monitor 时：单核可用、`reset` 走 WDT0、Linux 无 PSCI 报错（现有降级路径已就绪）；**以上仅在 EL1 路径实测过，EL3 路径未实测** | **推测** |
 
@@ -197,7 +197,7 @@ U-Boot 2021.01-svn308776 ...
 | --- | --- | --- |
 | BootROM 接受什么首级镜像 | 只知道本机现有头的字节布局；加载/入口地址、摘要算法、是否强制签名均未知 | 部分已确认 / 关键项未知 |
 | 自研镜像缺哪些初始化 | 缺 PLL/CRPM、DDR3 训练、SPI/SFC、EL3/PSCI、CPU1 释放（§3.3） | 已确认（缺口清单） |
-| 替换后 EL3/PSCI/SMP 如何工作 | 预期 EL3 + 自研 PSCI；`SLAVECPU` 寄存器序列未知 | 推测 |
+| 替换后 EL3/PSCI/SMP 如何工作 | 预期 EL3 + 自研 PSCI；`SLAVECPU` 寄存器序列已部分取证（§5.7），跳板 `0x211A8C` 未知 | 推测 |
 | 变砖后如何恢复 | 现有恢复入口全部依赖 `boot` 内原厂代码；独立恢复手段未实测 | 未知（致命） |
 
 **结论：NO-GO。** 在独立恢复路径实测、BootROM 规则取证和 DDR/EL3/PSCI 补齐之前，
@@ -208,13 +208,13 @@ U-Boot 2021.01-svn308776 ...
 1. **砖机风险最高**：`boot` 写坏后两条已实测恢复入口同时失效，无已验证的替代路径。
 2. 首级摘要算法未知 → 即使镜像内容正确也可能被 BootROM 拒绝（或反之，无签名校验则无此风险，但未证实）。
 3. DDR 训练参数来源未知（SPL 内硬编码 vs 从 NAND 参数区读）→ 自研首级可能训练失败。
-4. `SLAVECPU` 寄存器序列未知 → EL3 路径下 CPU1 起不来，只能单核。
+4. `SLAVECPU` 跳板 `0x211A8C` 内容未知 → EL3 路径下 CPU1 起不来，只能单核（CPU_ON 寄存器入口已取证，见 §5.7）。
 5. 只读分区/坏块处理未取证 → 首级读取的坏块与 ECC 行为未知。
 
 ### 5.5 后续最小实验步骤与停止条件
 
 1. **（低风险，可先做）** P0-C 十轮冷启动循环（§6）。
-2. **（离线，零风险，已接入 CI）** GitHub Actions `Build ZX279133 U-Boot` 的 `forensics` job
+2. **（离线，零风险，已接入 CI，结论见 §5.7）** GitHub Actions `Build ZX279133 U-Boot` 的 `forensics` job
    用 `aarch64-linux-gnu-objdump -D -b binary -m aarch64` 反汇编
    `docs/SK-D840N/stock-backup/mtd1-boot.bin` 的 `0x800–0x9c6a`，产出报告不入库（见 §5.6）：
    - `133s` / `0x2d4` 摘要字段的读取与比较代码（校验规则）；
@@ -240,7 +240,45 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
   报告前 60 行同时写入该 job 的 step summary。**产物不入库**。
 - 本地复现（需 `aarch64-linux-gnu-objdump`）：`python3 scripts/boot-forensics.py`（默认读
   `docs/SK-D840N/stock-backup/mtd1-boot.bin`，输出 `forensics-report.txt`、`mtd1-boot-disasm.txt`）。
-- 取证结论待下一轮从 artifact 读取后回填本节与 §5.1–§5.3 的「未知」项。
+- 取证结论见 §5.7（run `52051150457`，commit `bb55ed9f`，`forensics` job success）。
+
+### 5.7 离线反汇编取证结果（run `52051150457` / commit `bb55ed9f`）
+
+- 产物：`mtd1-boot-disasm.txt` 167363 行 / 166543 条指令；`forensics-report.txt` 2149 行（均不入库，本地 `.tmp/forensics/`）。
+
+**首级头与入口**
+- `0x0` = `0x14000200`（`B +0x800`）；`0x10` `"133s"`；`0x14` `0xa000`；`0xb0` `0x9480`（SPL 载荷长，`0x800+0x9480=0x9c80`）；`0x2d4..0x2f4` = `9f38306c530e6e4b685a0e85a763bce9ca32cb6724e6e96912a95697c8e68f43`。
+- `0x800`：`b 0x804`；`adr x0,0x1000` 按 `currentel` 设 `VBAR_EL3/2/1`；PMU `pmcr_el0`；清零 BSS `0x1788..0x1790`；`mrs mpidr_el1` → `bl 0x8a8`（cpu 索引）→ `bl 0x17a8` → `bl 0x8e0` → `bl 0x1858` → `ret`。
+- `0x1858` 读 `0x10e10170 & 3` 分派（BootROM strap）：`0` → `0x2ea0` 调试/XMODEM；`1` → `0x2aec` + `0x242c`；`3` → `0x2aec` + `0x1f54`；`2` → 打印 `bootloader err!!!` + `Trigger debug mode !` 后 `0x2ea0`。
+
+**0x2d4 摘要与安全启动**
+- SPL 代码**不读** `0x2d4`。唯一读取者是第二阶段 `0x880446c0`（调用点 `0x8803e3dc`、`0x88042be0`）：把 `头+0x2d4` 的 32 字节复制到 `0x880af008`，与计算出的哈希 `0x880aef88` 逐字比较（`0x88044738: add x26,x21,#0x2d4`，比较函数 `0x88044014`），打印 `Failed/Successful detection code hash !!`（`0x88084558`/`0x88084578`）并清零两段。
+- SPL `0x4bb0`：轮询 `0x14f11080` 直到非零，返回 `0x14f1101c & 1`。`0`（non-secure）→ 读入后直接 `br x0` 跳 `0x88000000`；`1`（secure）→ `0x4c90`：打印 `secure uboot `，校验 `头+0x10 == 0x73333331`（`133s`，否则 `chip id err!`），`bl 0x47ac` 验签（成功 `verify OK!`，失败 `uE1..uE15`），再 `0x4bd4` 备份头恢复（`0x80080000`、`0x800` 字节、magic `0xaaaaaaaa/0x55555555/0x44444444/0x99999999`）并打印 `Jump`。
+- 加载：`0x1f54`/`0x242c` 调 `0x1e98(0x20000, 0x88000000 或 0x88800000, 0x180000)`（NAND 绝对偏移 `0x20000`，长 `0x180000`）；失败打印 `bootloader err!!!` + `Trigger debug mode !` 进 `0x2ea0`。
+- 本机启动日志（`Full_TTL_Log.txt`）只有 BootROM 阶段的 `non secure boot`，无 `secure uboot`/`verify OK!` → 本机走非安全分支，不校验直接跳转。
+
+**PLL / CRPM / DDR3**
+- `0x9428` 打印 `pll init, cpu freq=%d MHz`（`0x9430` 引用，参数 1000），`bl 0x7c44` 后写 `0x10e10084/0x10e10080/0x10e10090/0x10e100a0/0x10e100b0` 等。
+- `0x9370`：读 `[x19,#36]`，`bl 0x91c8`，打印 `DDR3 %dbit %d Mbps`（`0x93a8` 引用）与 `DDR3 size 0x%x=%dMiB`（`0x93a0` 引用，`0x20000000`=512MiB），`bl 0x92ec`；`crpm init ok` 引用在 `0x98ae`（`adrp 0x9000; add #0x8ae`）。
+- 寄存器级细节仍在 disasm artifact 中（`0x8000–0x9c6a` 段），本树无对应实现。
+
+**CPU1 释放 / PSCI（第二阶段 `0x8806b138–0x8806c0e0`）**
+- `0x8806c034`：`mrs mpidr_el1` → `w20=cpu`；`0x8806b198(2)`、`0x8806b22c`、`0x8806b3c4`、`0x8806b478`、`0x8806b560`（`dmb sy; strh wzr,[x0,x1]; dsb sy; sev`，`x1=cpu<<1`）；per-cpu 表基址 `0x8806c058`、步长 `0x220`，entry 存在 `+0x200`；随后 `ldr x19,[x20]`，`x20 = (cpu<<3) + 0x204000`，直到值非 `-1`，最后 `br x19`。
+- 实测日志佐证：`CPU0: Set slave cpu addr = 0x00211A8C`、`SLAVECPU: Cpu = 00000001 online successfully in psci!`、`CPU ON: Target cpu = 00000001 entry = 0x8072A1E0`、`CPU1: Jump to linux kernel entry = 0x8072A1E0` → CPU1 入口寄存器在 `0x204000 + 8*cpu`，写的是 SRAM 跳板 `0x00211A8C`。
+- 以下 4 个字符串 `CPU0: Set slave cpu addr = 0x`（`0x8806c1d8`）、`CPU1: Jump to linux kernel entry = 0x`（`0x8806c3f8`）、`SLAVECPU: Cpu = `（`0x8806c618`）、` online successfully in psci!`（`0x8806c67c`）在第二阶段代码中**无 `adrp+add/ldr` 直接引用**（`0x8806c000` 页 adrp 偏移只有 `0x58/0xf48/0xf88/0xa8c/0xf60`），打印者未定位。
+- `init psci ok!!`（`0x8807331b`）引用在 `0x88000cac`。
+
+**BTL# / XMODEM 触发条件**
+- 由 strap `0x10e10170 & 3` 决定（见上）；**不读 GPIO/WPS 键**。
+- `0x2ea0`：`bl 0x4bb0`；**非安全**：构造并执行 `x 0x87fe0000`（`0x98ff`）→ `xmodem receive at 0x87fe0000`（`0x990d`），延时 `0x18c8(0x186a0)`，打印 `Boot at 0x88000000`（`0x992b`），`blr 0x88000000`；**安全**：跳过，直接进 `0x2f18` 的 `BTL# ` 交互循环（`0x2ff4` 解析器，命令串 `x [addr]`、`b <n|o|s|u>`、`r addr [size]`、`w addr data`、`g addr`）。
+- `x 0x87fe0000` 收到 `0x87fe0000`，跳 `0x88000000`（= `+0x20000`），与「发送带 `0x20000` 前导的头 + 镜像」一致。
+- SPL 里的 `0x9534`（`enter wps key`/`not enter wps key`，读 `0x10d10054` bit7 等）**无调用者**，不在启动路径。
+
+**仍未决（更新 §5.4 / §6）**
+1. BootROM 对首级头（`133s`、`0xa000`、`0xb0`、`0x2d4`）的校验规则：只有 SPL/第二阶段可反汇编，BootROM 不可见；只能由首级写入实测（高风险）。
+2. 跳板 `0x00211A8C` 内容与 `SLAVECPU` 打印者未定位。
+3. PLL/DDR3 寄存器级配置表未逐条整理（artifact 全量指令可后续提取）。
+4. `0x14f1101c` bit0（secure 判定）来源未取证。
 
 ---
 
@@ -262,6 +300,13 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
 
 **下一轮判据**（P0-C 十轮）：10/10 冷启动进入 `SK-D840N> `；每轮记录
 `ZX279133: started at EL1` 与 `PSCI v1.0 above us`；无自动重启、无丢字符。
+
+**P3 只读取证（已完成）**：离线反汇编结论见 §5.7（commit `bb55ed9f`）。后续只读的
+下一步选项（均需另开一轮/另批）：
+1. 在现有 `SK-D840N>` 里只读 `0x10e10170 & 3` 核对该板 strap（非破坏，验证 §5.7 分派）。
+2. 从 artifact 对照 `0x9428`/`0x9370` 整理 PLL/DDR3 寄存器表（只读离线）。
+3. 定位 `0x00211A8C` 跳板（需在 EL3 已运行时读 SRAM，属只读但需上板）。
+4. BootROM 头/摘要规则与 `BTL#`/XMODEM 实测——涉及写 `boot` 或改 strap，**暂缓，另行批准**。
 
 **红线**（不变）：不 `saveenv`、不 `mtd erase/write`、不写 `boot`；
 `zx_debug 1` 下 `ping` 失败后不读 `0x1928xxxx` IDM 寄存器；不读 `0x91000000` 起区域。
