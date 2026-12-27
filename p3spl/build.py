@@ -53,8 +53,16 @@ def make_header(payload: bytes) -> bytes:
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, check=True, text=True,
-                          capture_output=True, **kw)
+    print("+ " + " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, text=True, capture_output=True, **kw)
+    if r.stdout:
+        print(r.stdout, flush=True)
+    if r.stderr:
+        print(r.stderr, flush=True)
+    if r.returncode != 0:
+        raise subprocess.CalledProcessError(r.returncode, cmd,
+                                            r.stdout, r.stderr)
+    return r
 
 
 def build(outdir: str) -> int:
