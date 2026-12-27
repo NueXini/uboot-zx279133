@@ -79,7 +79,7 @@ def build(outdir: str) -> int:
          "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
          "-fno-pic", "-fno-pie", "-O2", "-Wall", "-Wextra",
          "-march=armv8-a", "-mcmodel=small",
-         "-Wl,--build-id=none", "-Wl,-n",
+         "-Wl,--build-id=none", "-Wl,-z,max-page-size=0x1000",
          "-T", os.path.join(HERE, "spl.lds"),
          "-o", elf,
          os.path.join(HERE, "start.S"),
