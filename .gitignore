@@ -11,6 +11,8 @@
 *.asn1.[ch]
 *.bin
 *.bin[_.]*
+# SK-D840N stock boot image, kept for offline CI forensics (P3 admission)
+!docs/SK-D840N/stock-backup/mtd1-boot.bin
 *.cfgout
 *.cover
 *.dtb

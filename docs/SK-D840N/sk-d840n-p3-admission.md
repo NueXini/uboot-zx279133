@@ -214,8 +214,9 @@ U-Boot 2021.01-svn308776 ...
 ### 5.5 后续最小实验步骤与停止条件
 
 1. **（低风险，可先做）** P0-C 十轮冷启动循环（§6）。
-2. **（离线，零风险）** 在 GitHub Actions 里加一步只读取证任务：`aarch64-linux-gnu-objdump -D -b binary -m aarch64`
-   反汇编 `stock-backup/mtd1-boot.bin` 的 `0x800–0x9c6a`，产出报告不入库：
+2. **（离线，零风险，已接入 CI）** GitHub Actions `Build ZX279133 U-Boot` 的 `forensics` job
+   用 `aarch64-linux-gnu-objdump -D -b binary -m aarch64` 反汇编
+   `docs/SK-D840N/stock-backup/mtd1-boot.bin` 的 `0x800–0x9c6a`，产出报告不入库（见 §5.6）：
    - `133s` / `0x2d4` 摘要字段的读取与比较代码（校验规则）；
    - PLL/CRPM/DDR3 初始化的寄存器写入序列与参数来源；
    - `SLAVECPU`（`0x8c67c` 附近）→ CPU1 释放的 TOPCRM 寄存器序列；
@@ -225,6 +226,21 @@ U-Boot 2021.01-svn308776 ...
 
 **停止条件**：出现任一情况即停手并记录——恢复路径无法在不写 `boot` 的前提下验证；
 BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
+
+### 5.6 离线反汇编取证（CI 已接入）
+
+- 镜像入库：`docs/SK-D840N/stock-backup/mtd1-boot.bin`（2 MiB，sha256
+  `f20d848dbaf9384c3a4b67765b6be5b3c04f70a0c279b2ce885faf4219f9f2cb`；`.gitignore` 为它加了
+  `*.bin` 例外）。
+- 取证脚本：`scripts/boot-forensics.py`（只读；校验 sha256 → 反汇编 `0x800–0x9c6a` →
+  输出头字段 hexdump、`0x2d4` 摘要立即数引用、23 个 marker 字符串的 `adrp`+`add/ldr`
+  引用上下文）。地址等于文件偏移，依据是首字 `B +0x800`（`0x14000200`）与载荷起点 `0x800`。
+- CI：`.github/workflows/build.yml` 的 `forensics` job（每次 push/PR/dispatch 跑，约 1 分钟），
+  产物 artifact `sk-d840n-boot-forensics`：`forensics-report.txt` + `mtd1-boot-disasm.txt`；
+  报告前 60 行同时写入该 job 的 step summary。**产物不入库**。
+- 本地复现（需 `aarch64-linux-gnu-objdump`）：`python3 scripts/boot-forensics.py`（默认读
+  `docs/SK-D840N/stock-backup/mtd1-boot.bin`，输出 `forensics-report.txt`、`mtd1-boot-disasm.txt`）。
+- 取证结论待下一轮从 artifact 读取后回填本节与 §5.1–§5.3 的「未知」项。
 
 ---
 
@@ -259,3 +275,4 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
 - [P2-A/P0-D 结果](sk-d840n-p2a-p0d-results.md)、[P2-B 结果](sk-d840n-p2b-results.md)
 - 原始日志：`docs/SK-D840N/Full_TTL_Log.txt`
 - 二进制取证中间产物（本地，未入库）：`.tmp/spl_xrefs.txt`、`.tmp/p3_analysis.txt`
+- 离线反汇编：`scripts/boot-forensics.py`，CI artifact `sk-d840n-boot-forensics`

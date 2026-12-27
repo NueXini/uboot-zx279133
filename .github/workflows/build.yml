@@ -158,6 +158,46 @@ jobs:
           set -euo pipefail
           ./sandbox-out/u-boot -T -c "ut zx279133"
 
+  forensics:
+    name: stock boot image forensics
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install aarch64 disassembler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils-aarch64-linux-gnu python3
+
+      # Read-only: the image is only read, the report and the full
+      # disassembly are CI artifacts and are never committed.
+      - name: Disassemble stock boot image
+        run: python3 scripts/boot-forensics.py
+
+      - name: Publish step summary
+        if: always()
+        run: |
+          if [ -f forensics-report.txt ]; then
+            {
+              echo '## SK-D840N stock boot image forensics'
+              echo '```'
+              sed -n '1,60p' forensics-report.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload forensics report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sk-d840n-boot-forensics
+          path: |
+            forensics-report.txt
+            mtd1-boot-disasm.txt
+          if-no-files-found: warn
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
