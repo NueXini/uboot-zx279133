@@ -131,24 +131,27 @@ def adrp_targets(lines):
             yield i, int(m.group(1), 16)
 
 
-def refs_to_offset(lines, addr_index, off, width=0x200):
+ADD_RE = re.compile(
+    r"\b(?:add|ldr)\s+x\d+,\s*x\d+,\s*#(?:0x)?([0-9a-f]+)\b")
+
+
+def refs_to_offset(lines, adrp_list, off, width=0x200):
     """Find code that loads the address `off` via adrp+add/ldr.
 
-    Returns list of line indices (of the adrp instruction).
+    `adrp_list` is [(line_idx, page)] from adrp_targets(); returns the
+    line indices of the adrp instructions.
     """
     page = off & ~0xFFF
     off_in = off & 0xFFF
     lo = off_in
     hi = off_in + width - 1
     hits = []
-    add_re = re.compile(
-        r"\b(?:add|ldr)\s+x\d+,\s*x\d+,\s*#(?:0x)?([0-9a-f]+)\b")
-    for idx, target_page in adrp_targets(lines):
+    for idx, target_page in adrp_list:
         if target_page != page:
             continue
         # Look ahead for the low-12-bit add/ldr within the next few insns.
         for j in range(idx + 1, min(idx + 8, len(lines))):
-            m = add_re.search(lines[j])
+            m = ADD_RE.search(lines[j])
             if not m:
                 continue
             val = int(m.group(1), 16)
@@ -188,11 +191,18 @@ def main():
     if not s2_load or not s2_len or S2_HDR + s2_len > len(data):
         s2_load, s2_len = S2_LOAD_DEFAULT, S2_LEN_DEFAULT
 
+    addr_re = re.compile(r"^\s*[0-9a-f]+:\s")
+
     def disassemble(start, stop, adjust_vma):
+        """Disassemble file offsets start..stop, shown at start+adjust_vma.
+
+        --start-address/--stop-address select in VMA space, so the file
+        offsets have to be shifted by adjust_vma as well.
+        """
         cmd = [objdump, "-D", "-b", "binary", "-m", "aarch64",
                "--adjust-vma=0x%x" % adjust_vma,
-               "--start-address=%d" % start,
-               "--stop-address=%d" % stop, img]
+               "--start-address=0x%x" % (adjust_vma + start),
+               "--stop-address=0x%x" % (adjust_vma + stop), img]
         try:
             out = subprocess.run(cmd, check=True, capture_output=True,
                                  text=True).stdout
@@ -201,8 +211,9 @@ def main():
                 % objdump)
         except subprocess.CalledProcessError as e:
             die("objdump failed: %s" % e.stderr.strip())
-        if not out.strip():
-            die("empty disassembly for 0x%x..0x%x" % (start, stop))
+        if not any(addr_re.match(line) for line in out.splitlines()):
+            die("no instructions disassembled for 0x%x..0x%x"
+                % (start, stop))
         return out
 
     disasm = (
@@ -219,6 +230,7 @@ def main():
         f.write(disasm)
 
     lines, addr_index = parse_disasm(disasm)
+    adrp_list = list(adrp_targets(lines))
 
     def addr_for(off):
         """Map a file offset to the address used by the matching section."""
@@ -286,9 +298,9 @@ def main():
                 add("  outside SPL and second-stage payload")
                 continue
             add("  %s address 0x%x" % (section, addr))
-            hits = refs_to_offset(lines, addr_index, addr)
+            hits = refs_to_offset(lines, adrp_list, addr)
             if not hits:
-                add("  no adrp+add/ldr reference found in SPL")
+                add("  no adrp+add/ldr reference found in disassembly")
             for idx in hits[:4]:
                 add("  ```")
                 for line in window(lines, idx):
