@@ -1,0 +1,261 @@
+# SK-D840N / ZX279133 P3 完整首级替换准入评估
+
+**状态：只读取证完成，结论 NO-GO（不具备准入条件）。**
+关联 issue：[NueXini/uboot-zx279133#6](https://github.com/NueXini/uboot-zx279133/issues/6)；
+路线图 [ROADMAP P3](../ROADMAP.sk-d840n.md#p3完整首级替换的准入条件)。
+
+**红线（本阶段全程未触碰）**：不写 `boot` 分区、不 `mtd erase/write`、不 `saveenv`；
+本轮只读备份文件与既有串口日志，未对板子执行任何写入操作。
+
+当前稳定方案保持不变：**原厂 U-Boot 引导 + RAM 二级自研 U-Boot + `kernel1` ZWRT 7.3.8**
+（见 [P2-B 结果](sk-d840n-p2b-results.md)）。
+
+---
+
+## 0. 方法与证据边界
+
+- 证据来源只有三类：`stock-backup/`、`stock-backup2/`、`.tmp/p2b/live-bak/` 的原厂分区备份；
+  `uboot-zx279133` 源码与配置；既有串口日志（`docs/SK-D840N/Full_TTL_Log.txt`、
+  `docs/SK-D840N/sk-d840n-p0a-capture.md`、`sk-d840n-psci-strategy.md`、
+  `.tmp/p2b/sysupgrade.out`）。
+- 本机没有 aarch64 反汇编器（不安装本地编译/分析工具），二进制取证只做到
+  **头字段 + 字符串 + 引用扫描**（`.tmp/spl_xrefs.txt`、`.tmp/p3_analysis.txt`）。
+  需要反汇编才能定的项一律标为「未知」并写明取证方法。
+- 确认程度三档：**已确认**（有可复核的文件/日志证据）、**推测**（有间接证据但不构成证明）、
+  **未知**（无证据，不得据以决策）。
+
+---
+
+## 1. 任务 0：P0-C 收尾（十轮冷启动）
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| C-1–C-5（进控制台、串口稳定、重定位、计时、`reset` 走 WDT0） | 已确认 | [P0-C 手册](sk-d840n-p0c-bringup.md)；`reset` 的 WDT0 路径已由 P2-B 恢复验证实测（`reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)` → 原厂冷启动） |
+| C-6 十轮冷启动循环 | **未执行** | 本轮未连接板子做任何操作；样本数仍为 0/10 |
+
+**结论**：任务 0 未闭合，但按 issue 约定它是「低风险可先做」，不是 P3 准入的前置；
+本项保持为下一轮可选项（见 §6）。
+
+---
+
+## 2. 原厂首级镜像与 BootROM 规则
+
+### 2.1 `boot` 分区镜像（已确认）
+
+| 项 | 值 | 证据 |
+| --- | --- | --- |
+| 分区大小 | 2 MiB（`0x200000`） | `stock-backup/mtd1-boot.bin`、`stock-backup2/boot.bin` |
+| `stock-backup/mtd1-boot.bin` sha256 | `f20d848dbaf9384c3a4b67765b6be5b3c04f70a0c279b2ce885faf4219f9f2cb` | 本轮 `sha256sum` |
+| `stock-backup2/boot.bin` sha256 | `8c8b2b642070b066f7af1ac078e7af4fcc2d7f6411589c26ebda31f0bb72f34a` | 本轮 `sha256sum` |
+| 两份备份的 SPL 段 | 逐字节一致（`cmp` 头部与 `0x800–0x9c6a`） | 逐字节比对；差异只在第二阶段 U-Boot/DTB/env 版本内容 |
+| 实机在用的 `boot`（写前） | `8c8b2b64…`（与 `stock-backup2/boot.bin` 相同批次） | `.tmp/p2b/live-bak/boot.bin`、[P2-B 结果](sk-d840n-p2b-results.md) |
+| 实机在用的 `boot`（P2-B 后） | `72a84d9bd0e92d1f8d6f0eb82ab8b63937a9c6235aa391056eaf5dd5f7c79192`，**仅 env 扇区**（`0x180000–0x1e0000`）被原厂 U-Boot 自身 saveenv 重写；引导本体 `68fe3852088b9f12f29034b8a2f07c05394b3e8ad25c9962b1863fe8ab9372f0`、尾部 `b5a41c3758763bbec72769fab4a2533bf2db0b6312d93d25a695f9e4b9e02260` 未变 | 同上 |
+
+分区内部布局（已确认）：
+
+| 区间 | 内容 |
+| --- | --- |
+| `0x0–0x800` | 首级（SPL）头 |
+| `0x800–0x9c6a` | 首级明文 ARM64 代码（最大非零字节 `0x9c6a`），无 ELF/压缩/加密封装 |
+| `0xa000–0x20000` | 全零填充 |
+| `0x20000–0xc52a8` | 第二阶段镜像（原厂 U-Boot 本体，含 `u-boot.dtb` gzip 成员 @`0xc52a8`） |
+| `0x180000–0x1e0000` | 原厂环境变量（3 个 128 KiB 擦除块，环境大小 790/131068） |
+| `0x1e0000–0x200000` | 未使用（`0xff`） |
+
+### 2.2 首级头字段（已确认的字节 / 推测的语义）
+
+| 偏移 | 原始值 | 确认程度 | 说明 |
+| --- | --- | --- | --- |
+| `0x0` | `00 02 00 14` | 已确认字节 / 推测语义 | 推测为 AArch64 `B +0x800`（小端 `0x14000200`），即首指令跳 `0x800` |
+| `0x10` | ASCII `133s` | 已确认字节 / 未知语义 | 型号/平台标识，BootROM 可能据此选镜像类型 |
+| `0x14` | u32 `0xa000` | 已确认字节 / 推测语义 | 首级镜像长度（与 `0x0–0xa000` 段对齐） |
+| `0x80` | `0001ZXIC..` | 已确认字节 / 未知语义 | 平台/厂商 ID 段 |
+| `0x90` | `BOOTROM` | 已确认字节 | 字面量 |
+| `0xa0` | `RSA2048` | 已确认字节 | 字面量，是否代表**强制**校验未知 |
+| `0xac` | u32 `4` | 已确认字节 / 未知语义 | 可能为头版本或段数 |
+| `0xb0` | u32 `0x9480` | 已确认字节 / 推测语义 | `0xb0+0x800=0x9c80`，与首级代码末尾 `0x9c6a` 对齐，推测为代码长度 |
+| `0x2d4` | 32 字节 `9f38306c530e6e4b685a0e85a763bce9ca32cb6724e6e96912a95697c8e68f43` | 已确认字节 / 未知算法 | **不等于** SHA256 的 `0x800..0x9c80`、`0x800..0xa000`、`0x0..0xa000`、`0x0..0x800` 任一切片（见 `.tmp/p3_analysis.txt`）；可能是专用摘要或签名摘要 |
+
+### 2.3 首级内字符串（已确认）
+
+`enter bootloader...`、`pll init, cpu freq=%d MHz`、`crpm init ok`、`DDR3 %dbit %d Mbps`、
+`DDR3 size 0x%x=%dMiB`、`ddr init ok`、`non secure boot`、`Trigger debug mode !`、`ZXICVID`、
+`xmodem receive at 0x87fe0000`、`Boot at 0x88000000`、`BTL# `、
+`REC: pls x-Modem send uboot.bin. Save addr:`、`x [addr]` / `b <n|o|s|u>` / `r addr [size]` /
+`w addr data` / `g addr`、`HASH timeout` / `RSA timeout` / `AES timeout`、`verify OK!`、
+`secure uboot `、`chip id err! id =0x%x should be 0x%x`、`backup header!!`、`Jump`。
+
+### 2.4 结论
+
+| 准入问题 | 结论 | 等级 |
+| --- | --- | --- |
+| 首级镜像结构（magic / 头长度 / 载荷偏移 / 总长度） | 头 `0x0–0x800`，载荷 `0x800` 起明文 ARM64，总长 `0xa000`；第二阶段从 `0x20000` 起 | **已确认** |
+| 校验/哈希字段算法与覆盖范围 | `0x2d4` 起 32 字节摘要存在，算法与覆盖范围未定 | **未知** |
+| BootROM 加载地址 / 入口地址 | 首级自身链接在低地址执行（`0x0` 首指令跳 `0x800`），第二阶段头声明加载地址 `0x88000000`、入口由 `0x20000` 处 `B +0x28` 指向；**BootROM 实际搬到哪、从哪个地址跳入，无实测证据** | **未知** |
+| 可接受的镜像类型 | 只观察到本机这一种头；`133s` / `0001ZXIC..` 是否被 BootROM 解析未知 | **推测/未知** |
+| 安全启动 / 签名强制 / 防回滚 / 加密 | 实机启动日志明确打印 `non secure boot`；首级与第二阶段主体均为明文，无 ELF/压缩/加密；全盘 256 MiB 搜不到 `NOTICE: BL31` / `BL31: v`。但 SPL 内存在 `secure uboot`、`verify OK!`、`RSA/AES/HASH timeout` 分支，**无法凭静态字符串证明 BootROM 不强制签名** | **推测**（本机可能为 non-secure 变体） |
+| NAND 逻辑偏移映射（坏块 / OOB / ECC 对首级读取的影响） | 未取证；已知本机颗粒 `ef-aa-22`（Winbond 256 MiB，块 128 KiB、页 2048、OOB 128），`boot` 分区在 `mtd0`，无坏块样本 | **未知** |
+
+---
+
+## 3. DDR / 时钟 / 复位与启动初始化
+
+### 3.1 原机启动顺序（已确认，`Full_TTL_Log.txt` 第 1–41 行）
+
+```text
+SPI NAND
+start read bootloader
+non secure boot
+Jump
+enter bootloader...
+pll init, cpu freq=1000 MHz
+crpm init ok
+DDR3 8bit 1600 Mbps
+DDR3 size 0x20000000=512MiB
+ddr init ok
+U-Boot 2021.01-svn308776 ...
+（其后自报 el=3）
+```
+
+### 3.2 初始化分工（已确认）
+
+| 阶段 | 由谁完成 | 证据 |
+| --- | --- | --- |
+| SPI NAND 读取 | 首级（原厂 SPL） | 日志 `SPI NAND` / `start read bootloader` |
+| PLL / CPU 1000 MHz | 首级 | 日志 `pll init, cpu freq=1000 MHz`（字符串在首级 `0x9af1` 附近，xref `0x942c`） |
+| CRPM / 电源 | 首级 | 日志 `crpm init ok` |
+| DDR3 8bit 1600 Mbps / 512 MiB 训练 | 首级 | 日志 `DDR3 %dbit %d Mbps` / `DDR3 size …=512MiB` / `ddr init ok`（xref `0x93a0`） |
+| EL3 运行时 + PSCI v1.0 + CPU1 释放 | 原厂第二阶段 U-Boot 自身（`el=3`） | [PSCI 策略](sk-d840n-psci-strategy.md)：`CPU0: Set slave cpu addr = 0x00211A8C` / `SLAVECPU: Cpu = 00000001 online successfully in psci!` / `init psci ok!!`（字符串 `0x8c67c` / `0x9331b`） |
+| 我们的自研 U-Boot | 只做内存阶段：`dram_init`/`arch_cpu_init`/cache/MMU，跑在 **EL1** | `arch/arm/mach-zx279133/init.c:2` 注释「Second stage: vendor firmware owns DDR training, PLLs and PSCI.」 |
+
+### 3.3 替换首级后自研镜像需要补齐的最小集合
+
+| 类别 | 条目 | 说明 |
+| --- | --- | --- |
+| 可直接复用 | MMU/缓存设置、`dram_init`、串口、`mach-zx279133` 驱动框架、`SYSRESET_ZX279133`（WDT0 超时复位，已实测） | 现有代码，见 `arch/arm/mach-zx279133/init.c`、`drivers/sysreset/sysreset_zx279133.c` |
+| 需移植 | PLL/CPU 频率设置、CRPM 初始化、SPI/SFC 控制器初始化与 NAND 读取（读第二阶段/内核）、时钟与复位释放 | 目前全部由原厂 SPL 完成，本树无对应代码；寄存器序列需从首级反汇编取证 |
+| 完全缺失 | DDR3 控制器初始化与训练（8bit 1600 Mbps / 512 MiB）、EL3 运行时与 PSCI 提供、CPU1 释放（`SLAVECPU` 路径）、`psci_cpu_on_64()` / `psci_system_reset()` 平台实现 | 本树 `CONFIG_ARMV8_PSCI`、`CONFIG_SYSRESET_PSCI` 均未开；`arch/arm/cpu/armv8/psci.S` 的 weak 默认返回 `ARM_PSCI_RET_NI` |
+
+### 3.4 链接地址 / 入口 / 重定位 / BSS 与 BootROM 规则的匹配（结论：不匹配，不可直接外推）
+
+- 自研镜像现状：`CONFIG_TEXT_BASE=0x86000000`、`CONFIG_POSITION_INDEPENDENT=y`、
+  `CONFIG_SYS_LOAD_ADDR=0x84000000`（`configs/zx279133_sk-d840n_defconfig:4,9,14`），
+  `arch/arm/mach-zx279133/init.c:14` 的 `ZX279133_UBOOT_RAM_SIZE SZ_128M` 把可用内存限在
+  低 128 MiB（lmb 实际只放行低 95 MiB，`[0x80000000,0x85F6DF20)`，见 ROADMAP P0-C 行）。
+- 这些参数都是为「**已被原厂 SPL 初始化完 DDR、由原厂 U-Boot 当 kernel 跳入**」这一条
+  路径设计的。首级替换后 DDR 未初始化、入口级别为 EL3、栈/BSS/重定位窗口都还没被
+  任何人建立，**当前配置不能直接用作首级镜像**。
+- 首级必须自带：DDR 训练后的可用内存窗口、自己的栈与 BSS 清零、重定位目标、
+  以及 `0x0`/`0x800` 入口与头字段（`133s`、长度 `0xa000`、`0x2d4` 摘要）的一致写法。
+  **未知**：BootROM 是否要求镜像严格 `0xa000` 长、摘要如何计算。
+
+---
+
+## 4. EL3 / PSCI / SMP
+
+| 问题 | 结论 | 等级 |
+| --- | --- | --- |
+| 首级替换后进入级别 | 预期 **EL3**（原厂首级在 EL3 初始化后交棒；替换首级后无人提供 monitor） | **推测**（无首级自研镜像实测，不能冒险刷 `boot` 验证） |
+| 当前 RAM 链式路径实测级别 | **EL1**，且原厂 EL3 monitor 在下方服务：`ZX279133: started at EL1` → `probing PSCI_VERSION via SMC` → `PSCI v1.0 above us`（run 4，2026-12-04） | **已确认** |
+| PSCI 提供者 | 原厂第二阶段 U-Boot 自身（`el=3`），非独立 ATF/BL31；全盘无 BL31 | **已确认** |
+| 替换后谁提供 PSCI | 只能自研：`CONFIG_ARMV8_PSCI` 或自研 EL3 处理器；无 monitor 时现有 `ft_board_setup()` 会把 Linux DT 降为单核（删 `/psci`、`cpu@1` 置 `disabled`） | **已确认**（降级行为）/ **未知**（EL3 实现） |
+| CPU1 释放路径 | 原厂走 `SLAVECPU`，把 CPU1 释放到 SRAM `0x00211A8C`；**写 TOPCRM 的具体寄存器序列未取证** | **未知**（需反汇编） |
+| `psci_system_reset()` | 预期复用 WDT0 超时常量（与 `SYSRESET_ZX279133` 同源），未在 EL3 路径验证 | **推测** |
+| Linux DT / PSCI / 双核 / reset 的预期行为 | EL3 无 monitor 时：单核可用、`reset` 走 WDT0、Linux 无 PSCI 报错（现有降级路径已就绪）；**以上仅在 EL1 路径实测过，EL3 路径未实测** | **推测** |
+
+未决：`ARMV8_PSCI` 与现有 `ft_board_setup()` 降级策略的一致性需要在实现时复核
+（`CONFIG_ARMV8_PSCI` 打开后 PSCI 提供者变为我们自己，`/psci` 不应再被剥）。
+
+---
+
+## 5. 独立恢复路径与 go/no-go
+
+### 5.1 恢复手段盘点
+
+| 手段 | 状态 | 证据 / 缺什么 |
+| --- | --- | --- |
+| 原厂 `=>` 控制台（`bootdelay` 打断） | **已实测可用** | P2-B 恢复入口验证：`printenv` 正常，可 TFTP 加载 debug RAM FIT 并 `bootm` 进二级 `SK-D840N>` |
+| 二级 U-Boot `httpd` / `zxrescue` 通道 | **已实测可用** | [P2-A/P0-D 结果](sk-d840n-p2a-p0d-results.md)、`.tmp/p2a/` 日志 |
+| 完整分区回写（15 个文件 + `SHA256SUMS`） | **备份已就绪，回写未演练** | `stock-backup/`、`stock-backup2/`、`.tmp/p2b/live-bak/`（421 MiB，实机批次） |
+| 首级内 `BTL#` / XMODEM（`0x87fe0000`）恢复 | **只有理论，未实测** | 字符串与 xref 已定位（`.tmp/spl_xrefs.txt`：`0x2ee4`/`0x2f04`/`0x2f20` → `BTL# `），触发条件（是否需 WPS 键：字符串 `enter wps key` / `not enter wps key` @`0x9b10`/`0x9b0c`）、能否独立恢复 `boot` 均未知 |
+| BootROM 串口/下载恢复模式 | **未知** | 未找到触发方式，无文档 |
+| SPI 编程器 / 烧录夹 | **未知（本机无设备）** | 需要硬件，未验证 |
+
+⚠️ 关键点：现有两条「已实测可用」的恢复入口（原厂 `=>`、二级 `httpd`）**都依赖 `boot` 分区里的原厂代码本身**。
+一旦 `boot` 被写坏，它们同时失效，剩下的只有未实测的 `BTL#`/XMODEM、BootROM 恢复或拆机烧录。
+
+### 5.2 恢复演练方案（先不刷 `boot`）
+
+1. 备份完整性校验：对 `.tmp/p2b/live-bak/` 15 个文件重算 sha256 并与 `SHA256SUMS` 对齐（本轮已确认存在，重算留作演练第一步）。
+2. 全分区回写路径：在 RAM Linux（initramfs）里用 `mtd`/`dd` 按分区偏移回写 `boot`（`mtd0`），回写后立刻校验分区哈希等于写前值。
+3. 恢复后验收判据：原厂 `=>` 可进、`printenv` 输出与写前一致（`bootcmd=zxboot`、`bootdelay=1`、`mtdparts` 15 项）、重启后 `zxboot` 自动落到 `kernel1` 启动 ZWRT、`mtd0` 哈希稳定。
+4. 只有在 1–3 全部通过且**另有不依赖 `boot` 的恢复手段实测可用**之后，才允许讨论首级写入实验。
+
+### 5.3 go/no-go 证据表
+
+| 准入问题 | 结论 | 等级 |
+| --- | --- | --- |
+| BootROM 接受什么首级镜像 | 只知道本机现有头的字节布局；加载/入口地址、摘要算法、是否强制签名均未知 | 部分已确认 / 关键项未知 |
+| 自研镜像缺哪些初始化 | 缺 PLL/CRPM、DDR3 训练、SPI/SFC、EL3/PSCI、CPU1 释放（§3.3） | 已确认（缺口清单） |
+| 替换后 EL3/PSCI/SMP 如何工作 | 预期 EL3 + 自研 PSCI；`SLAVECPU` 寄存器序列未知 | 推测 |
+| 变砖后如何恢复 | 现有恢复入口全部依赖 `boot` 内原厂代码；独立恢复手段未实测 | 未知（致命） |
+
+**结论：NO-GO。** 在独立恢复路径实测、BootROM 规则取证和 DDR/EL3/PSCI 补齐之前，
+不进行任何 `boot` 分区写实验，保持当前稳定方案。
+
+### 5.4 风险清单
+
+1. **砖机风险最高**：`boot` 写坏后两条已实测恢复入口同时失效，无已验证的替代路径。
+2. 首级摘要算法未知 → 即使镜像内容正确也可能被 BootROM 拒绝（或反之，无签名校验则无此风险，但未证实）。
+3. DDR 训练参数来源未知（SPL 内硬编码 vs 从 NAND 参数区读）→ 自研首级可能训练失败。
+4. `SLAVECPU` 寄存器序列未知 → EL3 路径下 CPU1 起不来，只能单核。
+5. 只读分区/坏块处理未取证 → 首级读取的坏块与 ECC 行为未知。
+
+### 5.5 后续最小实验步骤与停止条件
+
+1. **（低风险，可先做）** P0-C 十轮冷启动循环（§6）。
+2. **（离线，零风险）** 在 GitHub Actions 里加一步只读取证任务：`aarch64-linux-gnu-objdump -D -b binary -m aarch64`
+   反汇编 `stock-backup/mtd1-boot.bin` 的 `0x800–0x9c6a`，产出报告不入库：
+   - `133s` / `0x2d4` 摘要字段的读取与比较代码（校验规则）；
+   - PLL/CRPM/DDR3 初始化的寄存器写入序列与参数来源；
+   - `SLAVECPU`（`0x8c67c` 附近）→ CPU1 释放的 TOPCRM 寄存器序列；
+   - `BTL#` / XMODEM 分支的触发条件（是否读 GPIO/WPS 键）。
+3. **（不写 `boot`）** 实测独立恢复手段：验证 `BTL#`/XMODEM 是否可触发、SPI 编程器是否可得。
+4. 以上三项有结论后重评 go/no-go；任何首级写入实验必须另行批准。
+
+**停止条件**：出现任一情况即停手并记录——恢复路径无法在不写 `boot` 的前提下验证；
+BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
+
+---
+
+## 6. 下一轮交接
+
+**当前板子状态**：已装 ZWRT 7.3.8（`kernel1` + 共享 UBI），串口最后已知输出是 ZWRT Linux 提示符
+（`~#`）；原厂 `=>` 需重启打断 autoboot 才能进。PC 侧串口桥 `tools/serial_bridge.py`
+（COM3 / 115200 / HTTP 8910）本轮已重启。
+
+**下一轮 artifact**（CI run `52045315011`，commit `6824fba9`，`Build ZX279133 U-Boot`，success）：
+
+| 用途 | 文件 | 字节数 | hex | CRC32 |
+| --- | --- | --- | --- | --- |
+| P0-C 十轮 / 上板调试 | `zx279133-sk-d840n-debug/u-boot-sk-d840n-ram.itb` | 595568 | `0x91670` | `0xfcd10649` |
+| 正式配置对照 | `zx279133-sk-d840n/u-boot-sk-d840n-ram.itb` | 593480 | `0x90e48` | `0x475e2237` |
+
+本地副本：`.tmp/art-latest/`。FIT 配置名 `conf@133`。
+下载地址固定 `0x84000000`；`crc32 0x84000000 0x91670` 必须等于 `0xfcd10649`。
+
+**下一轮判据**（P0-C 十轮）：10/10 冷启动进入 `SK-D840N> `；每轮记录
+`ZX279133: started at EL1` 与 `PSCI v1.0 above us`；无自动重启、无丢字符。
+
+**红线**（不变）：不 `saveenv`、不 `mtd erase/write`、不写 `boot`；
+`zx_debug 1` 下 `ping` 失败后不读 `0x1928xxxx` IDM 寄存器；不读 `0x91000000` 起区域。
+
+---
+
+## 7. 参考
+
+- [PSCI 策略](sk-d840n-psci-strategy.md)
+- [P0-A 取证](sk-d840n-p0a-capture.md)、[P0-C 手册](sk-d840n-p0c-bringup.md)
+- [P2-A/P0-D 结果](sk-d840n-p2a-p0d-results.md)、[P2-B 结果](sk-d840n-p2b-results.md)
+- 原始日志：`docs/SK-D840N/Full_TTL_Log.txt`
+- 二进制取证中间产物（本地，未入库）：`.tmp/spl_xrefs.txt`、`.tmp/p3_analysis.txt`
