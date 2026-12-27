@@ -157,7 +157,7 @@ ZX279133: PSCI v1.0 above us
   `reset` 通过 WDT0 超时实现（见「已接入的路径」）。该路径已在 P2-B 恢复验证中
   实测通过（串口打印 `reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)`，
   随后原厂 U-Boot 冷启动并再次进入 ZWRT），见
-  [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)；十轮冷启动循环暂缓。
+  [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)；十轮冷启动循环 10/10 通过，见 [C-6 结果](docs/SK-D840N/sk-d840n-p0c-c6-results.md)。
 - 双 A53 的 SMP 走 PSCI，已实测确认。原厂 Linux：`grep -c processor
   /proc/cpuinfo` = `2`，`psci: PSCIv1.0 detected in firmware.` / `Using standard
   PSCI v0.2 function IDs` / `Trusted OS migration not required`，
@@ -224,7 +224,7 @@ Linux 的动态 BMU/SE hash/IDM carveout 由内核分配。本阶段 U-Boot 驱�
 注意：`reset` 走 WDT0 超时（约 1 s 后掉电重启），已在 P2-B 恢复验证中实测通过
 （`reset route 0x0:0x10, 1 s` → `reset through WDT0 (wdt)`，随后原厂 U-Boot
 冷启动并回到 ZWRT；见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md)）；
-十轮冷启动循环暂缓。若后续换板出现 `reset` 无反应，串口会打印
+十轮冷启动循环 10/10 通过，见 [C-6 结果](docs/SK-D840N/sk-d840n-p0c-c6-results.md)。若后续换板出现 `reset` 无反应，串口会打印
 `watchdog never became ready` 或 `did not reset the SoC`，说明 WDT0 的时钟 gate
 或复位路由与假设不符。原厂 `saveenv` 可用，但会改写 NAND 环境区，**不要使用**。
 
