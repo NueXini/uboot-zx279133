@@ -393,6 +393,15 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
 
 **对 P3 的影响**：若 BootROM 用同一规则，自研首级只需按 `SHA-256(payload 小端字)` 填 `0x2d4` 且 `0xb0=len`；BootROM 是否另有字段约束仍不可见（见 §5.4 风险 2 / §6）。
 
+### 5.15 自研首级骨架 `p3spl/`（离线，CI `p3spl` job）
+
+- **目录** `uboot-zx279133/p3spl/`：`start.S`（入口 `_start` 链接 `0x200800`，栈 `0x20f000`，EL3 向量表 2 KiB，清 BSS，调 `spl_main`）、`spl.c`、`spl.lds`、`build.py`、`README.md`。
+- **流程**：读 strap `0x10e10170 & 3`（本机 3）→ PLL `0x9428`（`0x4d24(0x10e10080,1,0x50,2,1)` + 清 bit28/等 bit30 + `0x24a8` CRPM）→ DDR3 复位（`0x92ec` 文档写入）→ DDR3-1600 PLL（`0x4d24(0x10e100b0,1,0x30,3,1)`）→ DDR PHY `0x7c60` 五阶段（表 `0x9bc4`）→ SFC 时钟 `0x1e64` → NAND 顺序读 `0x20000/0x180000` 到 `0x88000000`（页 2048、块 64 页、坏块 spare 首字节 `≠0xff`、奇数块列偏移 `0x1000`、坏块跳过不耗计数）→ `br 0x88000000` 交棒原厂第二阶段（blob/EL3/PSCI 仍由原厂第二阶段负责，呼应 §5.11）。
+- **镜像包装**（`build.py`）：`0x800` 头逐字节复刻原厂（`0x14000200`、`133s`、`0xa000`、`0001ZXIC`、`BOOTROM`、`RSA2048`、`ac=4`、`b0=0x9480`），`0x2d4 = bswap32_per_word(SHA-256(载荷))`，总长 `0x9c80 ≤ 0xa000`。
+- **静态校验**：`_start==0x200800`、`__image_end/__bss_end ≤ 0x20f000`、摘要自洽、头与原厂除 `0x2d4..0x2f4` 外逐字节一致、原厂 `mtd1-boot.bin` 摘要规则复算一致。
+- **保真度**：SFC/NAND 与 PLL `0x4d24`/`0x24a8`/`0x9428`/`0x91c8(0x640)` 为指令级转写；`0x92ec` 仅文档列出写入，`0x7c60` 为文档寄存器级（**TODO** 位级转写 `0x7c60–0x81a4`）。
+- **CI**：`.github/workflows/build.yml` 的 `p3spl` job（`gcc-aarch64-linux-gnu`）→ `python3 p3spl/build.py --out out/p3spl` → artifact `sk-d840n-p3spl`（`p3spl.bin`、`report.txt`、`spl.elf`）。**不入库、不刷写**。
+
 ---
 
 ## 6. 下一轮交接
@@ -421,7 +430,7 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
 4. ~~NAND 读取路径与坏块映射~~ → 已做（§5.12：2048 B 页 / 64 页块、spare 首字节判坏、跳块；命令表 `0x9b80`）。
 5. ~~DDR PHY 训练序列与 `0x2d4` 摘要算法~~ → 已做（§5.13：`0x7c60` 五阶段 + `0x9bc4` 表；§5.14：SHA-256 小端字）。
 6. BootROM 附加校验（长度/字段）与 `BTL#`/XMODEM 实测——涉及写 `boot` 或改 strap，**暂缓，另行批准**。
-7. EL3/PSCI 方案定案（§5.11：可沿用原厂第二阶段内嵌 blob）与写自研 SPL 骨架（离线代码）。
+7. EL3/PSCI 方案定案（§5.11：可沿用原厂第二阶段内嵌 blob）与写自研 SPL 骨架（离线代码）→ **已做（§5.15，`p3spl/` 骨架 + CI 离线编译校验；TODO：`0x7c60` 位级转写、BootROM 校验与独立恢复实测后另行批准刷写）**。
 
 **红线**（不变）：不 `saveenv`、不 `mtd erase/write`、不写 `boot`；
 `zx_debug 1` 下 `ping` 失败后不读 `0x1928xxxx` IDM 寄存器；不读 `0x91000000` 起区域。

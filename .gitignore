@@ -42,6 +42,7 @@
 *.s
 !tf-a/**/*.S
 !board/zte/*/*.S
+!p3spl/*.S
 *.su
 *.swp
 *.tab.[ch]

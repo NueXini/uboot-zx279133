@@ -198,6 +198,46 @@ jobs:
             mtd1-boot-disasm.txt
           if-no-files-found: warn
 
+  p3spl:
+    name: P3 first-stage skeleton (offline)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install aarch64 cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu python3
+
+      # Offline only: compiles the skeleton and checks the stock header
+      # layout + SHA-256 digest rule. Nothing touches a board or NAND.
+      - name: Build and validate p3spl
+        run: python3 p3spl/build.py --out out/p3spl
+
+      - name: Publish step summary
+        if: always()
+        run: |
+          if [ -f out/p3spl/report.txt ]; then
+            {
+              echo '## p3spl build report'
+              echo '```'
+              cat out/p3spl/report.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload p3spl image
+        uses: actions/upload-artifact@v7
+        with:
+          name: sk-d840n-p3spl
+          path: |
+            out/p3spl/p3spl.bin
+            out/p3spl/report.txt
+            out/p3spl/spl.elf
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
