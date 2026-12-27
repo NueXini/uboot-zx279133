@@ -401,6 +401,8 @@ BootROM 规则仍无法确认；DDR 训练参数来源无法确定。
 - **静态校验**：`_start==0x200800`、`__image_end/__bss_end ≤ 0x20f000`、摘要自洽、头与原厂除 `0x2d4..0x2f4` 外逐字节一致、原厂 `mtd1-boot.bin` 摘要规则复算一致。
 - **保真度**：SFC/NAND 与 PLL `0x4d24`/`0x24a8`/`0x9428`/`0x91c8(0x640)` 为指令级转写；`0x92ec` 仅文档列出写入，`0x7c60` 为文档寄存器级（**TODO** 位级转写 `0x7c60–0x81a4`）。
 - **CI**：`.github/workflows/build.yml` 的 `p3spl` job（`gcc-aarch64-linux-gnu`）→ `python3 p3spl/build.py --out out/p3spl` → artifact `sk-d840n-p3spl`（`p3spl.bin`、`report.txt`、`spl.elf`）。**不入库、不刷写**。
+- **CI 验证**（run `52061237745`，commit `acd5ca0c`，`P3 first-stage skeleton (offline)` success；artifact `sk-d840n-p3spl` zip 5552 B）：`p3spl.bin` 40064 B（`0x9c80`）× 载荷 7144 B 补零到 `0x9480`，`_start=0x200800`，`__image_end=__bss_end=0x2023e8`（< `0x20f000`），image sha256 `87f9a026…6b02`，载荷摘要 `4bc4e652…4509`，头与原厂除 `0x2d4..0x2f4` 外 `diff=[]`，11 项静态校验全 PASS（本地独立复算一致）。
+- **踩坑**：`ld -n` 会报 `PHDR segment not covered by LOAD segment`，改为 `-z max-page-size=0x1000`；脚本失败时已打印 gcc/ld 输出。
 
 ---
 
