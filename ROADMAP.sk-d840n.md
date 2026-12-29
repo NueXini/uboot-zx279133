@@ -20,7 +20,7 @@
 | P1-B 最小有线网络 | 完成（单台实测） | `bf821e89`：LAN2 千兆 DHCP/TFTP 与 ping 闭环验证通过，见 P2-A 结果日志 |
 | P2-A RAM-only 救援通道 | 完成（单台实测） | `05c2cd6`：`httpd` 上传官方 15.5 MB initramfs FIT 成功启动 Linux 7.3.8（双核 / PSCI v1.0，`/proc/cpuinfo` 2 条）；`zxrescue` 负向样例 `-8`/`-22`/`-74` 正常返回，YMODEM 传官方 15.5 MB FIT 成功（`Recovery FIT validated; starting Linux from RAM...`）。修复 FIT 内嵌 FDT 8 字节对齐问题；未写 NAND、未 `saveenv`。见 [结果](docs/SK-D840N/sk-d840n-p2a-p0d-results.md) |
 | P2-B 持久安装 ZWRT | 完成（单台实测） | 从 RAM initramfs 执行 `sysupgrade -n` 写入 `kernel1` + 196 MiB 共享 UBI；重启由原厂 `zxboot` 自动落到 `kernel1` 启动 ZWRT 7.3.8（squashfs + UBIFS）。写前查明 env 位于 `boot` 分区 `0x180000–0x1e0000` 并备份全部 15 个分区文件；写后只读分区 `mtd3–mtd7` 哈希不变，`boot` 仅原厂自身 saveenv 重写 env 扇区（变量值未改）；原厂 `=>` 与二级 U-Boot 恢复入口复测通过。见 [P2-B 结果](docs/SK-D840N/sk-d840n-p2b-results.md) |
-| P3 完整首级替换 | 未开始 | 待 P2-B 后单独评估 DDR/EL3/安全启动/SLAVECPU |
+| P3 完整首级替换 | 离线骨架完成（未上板/未刷写） | 离线反汇编已闭合 BootROM 头摘要、PLL/DDR3 初始化与 DDR PHY 训练序列（`docs/SK-D840N/sk-d840n-p3-admission.md` §5.7–§5.15）；自研首级 `p3spl/` 已按指令级转写并通过 CI 离线编译/静态校验（run `52525311928`），artifact `sk-d840n-p3spl`。未写 NAND、未上板；剩余：BootROM 附加校验实测、独立恢复路径、上板刷写（均需另行批准） |
 
 ## 优先级和依赖
 
@@ -249,7 +249,7 @@ P0-D、P2-A 与 P2-B 已完成（见 [P2-A/P0-D 结果](docs/SK-D840N/sk-d840n-p
 3. 原厂 `=>` 与二级 U-Boot（`httpd`/`zxrescue` 通道）恢复入口复测通过；只读分区 `mtd3–mtd7` 写后哈希不变，`boot` 仅原厂自身 saveenv 重写 env 扇区，环境变量值未改。
 
 后续可选方向：
-- P3 完整首级替换准入评估：先查 BootROM 接受的头/加载地址/校验规则、DDR 训练与 PLL/复位、EL3/PSCI/SLAVECPU、独立恢复手段，再决定是否推进；评估前不写 `boot` 分区。
+- P3 完整首级替换准入评估：BootROM 头摘要规则、PLL/DDR3 复位、DDR PHY/训练序列、EL3/PSCI 方案已离线闭合；离线首级骨架 `p3spl/` 已 CI 通过（未上板/未刷写）。剩余 BootROM 附加校验实测与独立恢复路径验证，需另行批准后才能考虑写 `boot` 分区。
 - P0-C 收尾（已完成）：十轮冷启动循环 10/10 通过，见 [C-6 结果](docs/SK-D840N/sk-d840n-p0c-c6-results.md)；`reset` WDT0 路径已由 P2-B 实测验证，重复稳定性样本未补（可选）。
 - 残留回归：GigaDevice `GD5F2GM7UExxG` 颗粒 READID + reset 冒烟已按用户决定跳过。
 
